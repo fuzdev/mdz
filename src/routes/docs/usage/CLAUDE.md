@@ -32,15 +32,17 @@ faithfully.
 
 ## Auto-linking
 
-mdz auto-links four path patterns:
+mdz auto-links three patterns:
 
 - `https://` and `http://` - external URLs (`link_type: 'external'`)
-- `/path` - absolute internal paths, rendered verbatim under the base via
-  SvelteKit `resolve()`'s pathname form (never a route id, so `(group)`
-  segments, interior `//`, and `[...]` stay as written; a leading `/` or `\`
-  run collapses to one `/`)
 - `./path` - relative internal paths (same directory)
 - `../path` - relative internal paths (parent directory)
+
+A bare `/path` stays text — an absolute internal link is written
+`[text](/path)`. Absolute references render verbatim under the base via
+SvelteKit `resolve()`'s pathname form (never a route id, so `(group)`
+segments, interior `//`, and `[...]` stay as written; a leading `/` or `\`
+run collapses to one `/`).
 
 URLs must be preceded by a non-word character (anything but an ASCII letter
 or digit) or start of string (`xhttps://...` stays plain text). Paths must be
@@ -53,7 +55,7 @@ A path opened by `(` ends before the `)` matching that `(` (paren depth
 tracked, so `(./Foo_(bar))` keeps its inner parens); other URLs and paths scan
 to the first non-URI char. The scanned reference then trims, repeated to a
 fixpoint, trailing punctuation (`.,;:!?`) and an unbalanced trailing `)`. A
-reference left with nothing after its prefix (`/`, `./`, `../`, `https://`)
+reference left with nothing after its prefix (`./`, `../`, `https://`)
 doesn't link. A span whose first closer candidate falls inside an auto-link
 stays literal in both parsers, along with the spans inside it — unless the
 candidate is an intraword `_`, which rejects only that italic opener; the

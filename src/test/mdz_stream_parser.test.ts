@@ -718,7 +718,7 @@ describe('MdzStreamParser opcodes', () => {
 
 	test('path auto-link streams then wraps with internal link_type', () => {
 		const parser = new MdzStreamParser();
-		parser.feed('see /docs/');
+		parser.feed('see ./docs/');
 		const ops1 = parser.take_opcodes();
 		parser.feed('api rest');
 		parser.finish();
@@ -727,11 +727,51 @@ describe('MdzStreamParser opcodes', () => {
 		const wrap_op = [...ops1, ...ops2].find((o): o is MdzOpcodeWrap => o.type === 'wrap');
 		assert.ok(wrap_op);
 		assert.equal(wrap_op.link_type, 'internal');
-		assert.equal(wrap_op.reference, '/docs/api');
+		assert.equal(wrap_op.reference, './docs/api');
 
 		const all_ops = [...ops1, ...ops2];
 		const result = mdz_opcodes_to_nodes(all_ops);
-		assert.deepEqual(result, mdz_parse('see /docs/api rest'));
+		assert.deepEqual(result, mdz_parse('see ./docs/api rest'));
+	});
+
+	test('a `/` at a chunk end streams as text without holding', () => {
+		// a bare absolute path is text, so a trailing `/` (after whitespace, a
+		// `(`, or at the start of input) has nothing to wait for
+		for (const chunk of ['see /', '/', '(/', 'a\t/', 'see /docs/']) {
+			const parser = new MdzStreamParser();
+			parser.feed(chunk);
+			const text = parser
+				.take_opcodes()
+				.map((o) => ('content' in o && typeof o.content === 'string' ? o.content : ''))
+				.join('');
+			assert.equal(text, chunk, JSON.stringify(chunk));
+		}
+	});
+
+	test('bare absolute paths stay text at every split', () => {
+		const inputs = ['see /docs/api rest', '/a', '(/docs) x', '(see /docs)', 'a\t/b', '/ and //'];
+		for (const input of inputs) {
+			const expected = mdz_parse(input);
+			assert.deepEqual(expected, [
+				{
+					type: 'Paragraph',
+					children: [{ type: 'Text', content: input, start: 0, end: input.length }],
+					start: 0,
+					end: input.length
+				}
+			]);
+			for (let split = 1; split < input.length; split++) {
+				const parser = new MdzStreamParser();
+				parser.feed(input.slice(0, split));
+				parser.feed(input.slice(split));
+				parser.finish();
+				assert.deepEqual(
+					mdz_opcodes_to_nodes(parser.take_opcodes()),
+					expected,
+					`${split} of ${JSON.stringify(input)}`
+				);
+			}
+		}
 	});
 
 	test('relative path auto-link wraps correctly', () => {
@@ -754,7 +794,7 @@ describe('MdzStreamParser opcodes', () => {
 			'_(./my_file.md)_ ok',
 			'_(see https://a.b/some_doc)_',
 			'**(./src/**/*.ts)**',
-			'**(/**)**',
+			'**(./**)**',
 			'_(./a_)_',
 			'x (./a)~~b~~',
 			'(./a)*b*',
@@ -766,12 +806,12 @@ describe('MdzStreamParser opcodes', () => {
 			'(./a(b)c)d',
 			'(./a',
 			'((./a))',
-			'**see /a**b and c**',
+			'**see ./a**b and c**',
 			'_a **b https://c_d** e_ f',
 			// an italic whose first `_` is intraword inside the link is rejected
 			// alone; inner spans survive
 			'_Draft: **read ./my_notes.md first**',
-			'_x <b>see /a_b</b> y',
+			'_x <b>see ./a_b</b> y',
 			'_x ~~y ./a_b z~~',
 			// a valid italic closer inside the link leaves inner spans literal
 			'_x **see ./a_ y**',
@@ -837,12 +877,12 @@ describe('MdzStreamParser opcodes', () => {
 
 	test('path detected correctly with single-char feeds', () => {
 		const parser = new MdzStreamParser();
-		for (const c of 'see /docs/api rest') {
+		for (const c of 'see ./docs/api rest') {
 			parser.feed(c);
 		}
 		parser.finish();
 		const result = mdz_opcodes_to_nodes(parser.take_opcodes());
-		assert.deepEqual(result, mdz_parse('see /docs/api rest'));
+		assert.deepEqual(result, mdz_parse('see ./docs/api rest'));
 	});
 
 	test('consecutive URLs separated by space', () => {

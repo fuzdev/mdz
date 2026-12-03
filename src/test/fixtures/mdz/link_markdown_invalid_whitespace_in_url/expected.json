@@ -25,29 +25,8 @@
 			},
 			{
 				"type": "Text",
-				"content": " ",
+				"content": " /docs) has space in URL.",
 				"start": 32,
-				"end": 33
-			},
-			{
-				"type": "Link",
-				"reference": "/docs",
-				"children": [
-					{
-						"type": "Text",
-						"content": "/docs",
-						"start": 33,
-						"end": 38
-					}
-				],
-				"link_type": "internal",
-				"start": 33,
-				"end": 38
-			},
-			{
-				"type": "Text",
-				"content": ") has space in URL.",
-				"start": 38,
 				"end": 57
 			}
 		],

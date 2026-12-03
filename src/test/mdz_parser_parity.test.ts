@@ -545,6 +545,7 @@ describe('mdz parser parity', () => {
 	});
 
 	describe('intraword path', () => {
+		// a bare absolute path is text in both parsers
 		for (const input of [
 			'x/path/to/thing',
 			'x./relative',
@@ -1144,7 +1145,7 @@ describe('mdz parser parity', () => {
 			'<Alert>hi</Alert>',
 			'<div>x</div>',
 			'**a** **b**',
-			'see /docs here',
+			'see ./docs here',
 			'a **b** c **d** e'
 		];
 		for (const input of tidy_inputs) {
@@ -1159,13 +1160,13 @@ describe('mdz parser parity', () => {
 		// every revertable frame type — fed char by char, both consumers apply the
 		// same opcode stream and must build the same tree
 		const mid_stack_inputs = [
-			'_x <b>see /a_b</b> y', // Italic beneath an Element
-			'_x <Alert>see /a_b</Alert> y', // Italic beneath a Component
+			'_x <b>see ./a_b</b> y', // Italic beneath an Element
+			'_x <Alert>see ./a_b</Alert> y', // Italic beneath a Component
 			'_Draft: **read ./my_notes.md first**', // Italic beneath a Bold
 			'_x ~~y ./a_b z~~', // Italic beneath a Strikethrough
-			'_x <b>[see /a_ y](/u)</b> z', // Element and Italic beneath a Link
-			'**x <Alert>[see /a** y](/u)</Alert> z', // Component and Bold beneath a Link
-			'~~x _[see /a~~ y](/u)_ z' // Strikethrough beneath a Link
+			'_x <b>[see ./a_ y](/u)</b> z', // Element and Italic beneath a Link
+			'**x <Alert>[see ./a** y](/u)</Alert> z', // Component and Bold beneath a Link
+			'~~x _[see ./a~~ y](/u)_ z' // Strikethrough beneath a Link
 		];
 		for (const input of mid_stack_inputs) {
 			test(`chunked mid-stack reverts match across consumers for ${JSON.stringify(input)}`, () => {

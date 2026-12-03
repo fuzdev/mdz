@@ -47,7 +47,6 @@ import {
 	MAX_INLINE_NESTING_DEPTH,
 	MAX_LIST_NUMBER_DIGITS,
 	match_url_prefix_case_insensitive,
-	is_at_absolute_path,
 	is_at_relative_path,
 	is_line_whitespace,
 	mdz_match_blockquote_prefix,
@@ -1987,13 +1986,9 @@ export class MdzLexer {
 	#tokenize_text(): void {
 		const start = this.#index;
 
-		// Check for URL or internal path at current position
+		// Check for URL or relative path at current position
 		if (this.#is_at_url()) {
 			this.#tokenize_auto_link_url();
-			return;
-		}
-		if (is_at_absolute_path(this.#text, this.#index)) {
-			this.#tokenize_auto_link_internal();
 			return;
 		}
 		if (is_at_relative_path(this.#text, this.#index)) {
@@ -2089,11 +2084,9 @@ export class MdzLexer {
 				continue;
 			}
 
-			// URL or internal path mid-text (class guard avoids probing every char)
+			// URL or relative path mid-text (class guard avoids probing every char)
 			if ((char_class & TEXT_CLASS_URL) !== 0) {
 				if (this.#is_at_url()) break;
-			} else if (char_code === SLASH) {
-				if (is_at_absolute_path(this.#text, this.#index)) break;
 			} else if (is_at_relative_path(this.#text, this.#index)) {
 				break;
 			}
@@ -2167,7 +2160,7 @@ export class MdzLexer {
 		reference = mdz_trim_url_punctuation(reference);
 		this.#index = start + reference.length;
 
-		// a bare prefix (`./`, `/`) left after trimming isn't a path — literal text
+		// a bare prefix (`./`, `../`) left after trimming isn't a path — literal text
 		if (is_bare_path_prefix(reference)) {
 			this.#emit_text(reference, start);
 			return;

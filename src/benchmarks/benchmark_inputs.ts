@@ -153,7 +153,7 @@ function hello() {
 ## Links and References
 
 Visit [the docs](https://docs.fuz.dev) for more info.
-Also see https://fuz.dev/api and /internal/path for details.
+Also see https://fuz.dev/api and ./internal/path for details.
 
 ## Formatting
 

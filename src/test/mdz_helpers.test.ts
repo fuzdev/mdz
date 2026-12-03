@@ -13,7 +13,6 @@ import {
 	is_word_char,
 	is_valid_path_char,
 	mdz_trim_url_punctuation,
-	is_at_absolute_path,
 	is_at_relative_path,
 	is_path_boundary,
 	is_bare_path_prefix,
@@ -47,7 +46,11 @@ import {
 	RIGHT_BRACKET,
 	LEFT_PAREN,
 	NEWLINE,
-	TAB
+	TAB,
+	SLASH,
+	PERIOD,
+	TEXT_SCAN_CLASS,
+	TEXT_CLASS_PATH
 } from '#lib/mdz_helpers.ts';
 
 /* eslint-disable no-script-url */
@@ -294,9 +297,9 @@ describe('scan_uri_chars_end', () => {
 
 describe('is_bare_path_prefix', () => {
 	test('matches only a lone prefix', () => {
-		assert.equal(is_bare_path_prefix('/'), true);
 		assert.equal(is_bare_path_prefix('./'), true);
 		assert.equal(is_bare_path_prefix('../'), true);
+		assert.equal(is_bare_path_prefix('/'), false);
 		assert.equal(is_bare_path_prefix('/a'), false);
 		assert.equal(is_bare_path_prefix('./a'), false);
 		assert.equal(is_bare_path_prefix('.././'), false);
@@ -334,58 +337,10 @@ describe('is_path_boundary', () => {
 	});
 });
 
-describe('is_at_absolute_path', () => {
-	test('detects path at start of string', () => {
-		assert.equal(is_at_absolute_path('/foo/bar', 0), true);
-	});
-
-	test('detects path after space', () => {
-		assert.equal(is_at_absolute_path('see /foo/bar', 4), true);
-	});
-
-	test('detects path after newline', () => {
-		assert.equal(is_at_absolute_path('see\n/foo', 4), true);
-	});
-
-	test('detects path after tab', () => {
-		assert.equal(is_at_absolute_path('see\t/foo', 4), true);
-	});
-
-	test('rejects double slash (protocol-relative or comment)', () => {
-		assert.equal(is_at_absolute_path('//foo', 0), false);
-	});
-
-	test('rejects slash followed by space', () => {
-		assert.equal(is_at_absolute_path('/ foo', 0), false);
-	});
-
-	test('rejects slash followed by newline', () => {
-		assert.equal(is_at_absolute_path('/\n', 0), false);
-	});
-
-	test('rejects slash followed by tab', () => {
-		assert.equal(is_at_absolute_path('/\tfoo', 0), false);
-	});
-
-	test('rejects slash at end of string', () => {
-		assert.equal(is_at_absolute_path('/', 0), false);
-	});
-
-	test('rejects slash not preceded by whitespace', () => {
-		assert.equal(is_at_absolute_path('x/foo', 1), false);
-	});
-
-	test('detects path after `(`', () => {
-		assert.equal(is_at_absolute_path('(/foo)', 1), true);
-		assert.equal(is_at_absolute_path('see (/foo)', 5), true);
-	});
-
-	test('rejects path after `(` glued to a word', () => {
-		assert.equal(is_at_absolute_path('x(/foo)', 2), false);
-	});
-
-	test('rejects non-slash character', () => {
-		assert.equal(is_at_absolute_path('foo', 0), false);
+describe('TEXT_SCAN_CLASS', () => {
+	test('only `.` carries the path class — a `/` never starts an auto-path', () => {
+		assert.equal(TEXT_SCAN_CLASS[SLASH], 0);
+		assert.equal(TEXT_SCAN_CLASS[PERIOD], TEXT_CLASS_PATH);
 	});
 });
 

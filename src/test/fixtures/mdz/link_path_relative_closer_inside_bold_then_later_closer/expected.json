@@ -10,27 +10,27 @@
 			},
 			{
 				"type": "Link",
-				"reference": "/a**b",
+				"reference": "./a**b",
 				"children": [
 					{
 						"type": "Text",
-						"content": "/a**b",
+						"content": "./a**b",
 						"start": 6,
-						"end": 11
+						"end": 12
 					}
 				],
 				"link_type": "internal",
 				"start": 6,
-				"end": 11
+				"end": 12
 			},
 			{
 				"type": "Text",
 				"content": " and c**",
-				"start": 11,
-				"end": 19
+				"start": 12,
+				"end": 20
 			}
 		],
 		"start": 0,
-		"end": 19
+		"end": 20
 	}
 ]

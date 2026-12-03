@@ -50,7 +50,7 @@ import {mdz_parse} from '@fuzdev/mdz/mdz.js';
 const nodes = mdz_parse('**hello world**');
 \`\`\`
 
-For more see the /docs.`;
+For more see the [docs](/docs).`;
 
 	let demo_content = $state(DEMO_CONTENT_DEFAULT);
 

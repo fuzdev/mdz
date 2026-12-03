@@ -4,12 +4,12 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "(/) (./) (../) (/.) (/?) (../!) and a ./) b",
+				"content": "(./) (../) (../!) and a ./) b",
 				"start": 0,
-				"end": 43
+				"end": 29
 			}
 		],
 		"start": 0,
-		"end": 43
+		"end": 29
 	}
 ]

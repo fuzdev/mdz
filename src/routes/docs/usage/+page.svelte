@@ -50,7 +50,7 @@ const y = 1336;
 	const code_example = 'To parse markdown directly, use `mdz_parse` from module `mdz.ts`.';
 	const code_plain_example = 'This `identifier` does not exist.';
 	const link_external_example =
-		'[Fuz API docs](https://fuz.dev/docs/api) and https://fuz.dev/docs/api and /docs/api';
+		'[Fuz API docs](https://fuz.dev/docs/api) and https://fuz.dev/docs/api and [API docs](/docs/api)';
 	const link_relative_example = 'See ./grammar and ../streaming and ../usage for relative paths.';
 	const linebreak_example = 'First line.\nSecond line.\nThird line.';
 	const hard_break_example = 'First line.<br />Second line.';
@@ -150,13 +150,12 @@ const y = 1336;
 
 		<TomeSection>
 			<TomeSectionHeader text="Links" />
-			<p>mdz supports four kinds of links:</p>
+			<p>mdz supports three kinds of links:</p>
 			<ul>
 				<li>standard markdown link syntax</li>
 				<li>
 					external URLs starting with <code>https://</code> or <code>http://</code>
 				</li>
-				<li>absolute paths starting with <code>/</code></li>
 				<li>relative paths starting with <code>./</code> or <code>../</code></li>
 			</ul>
 			<Code content={link_external_example} />
@@ -541,7 +540,10 @@ const nodes = mdz_parse(content);`}
 					<tr>
 						<td>relative path links</td>
 						<td>not auto-linked</td>
-						<td><code>./path</code> and <code>../path</code> auto-link</td>
+						<td>
+							<code>./path</code> and <code>../path</code> auto-link; a bare <code>/path</code>
+							stays text — write <code>[text](/path)</code>
+						</td>
 					</tr>
 				</tbody>
 			</table>

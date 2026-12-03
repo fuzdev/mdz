@@ -206,7 +206,6 @@ describe('source_offsets on', () => {
 		['a markdown link with formatted text', '[**b** `c`](/x)', 'see [**b** `c`](/x) here'],
 		['an autolinked URL', 'https://fuz.dev/a', 'see https://fuz.dev/a here'],
 		['an autolinked URL with trailing punctuation', 'https://fuz.dev/a', 'see https://fuz.dev/a.'],
-		['an autolinked absolute path', '/docs/a', 'see /docs/a here'],
 		['an autolinked relative path', './a.md', 'see ./a.md here'],
 		['an autolinked path in parens', './a.md', 'see (./a.md) here']
 	])('%s', (_label, link_source, content) => {
@@ -242,7 +241,7 @@ describe('source_offsets on', () => {
 	});
 
 	test('anchors match their link nodes by offsets in any document order', () => {
-		const content = '- [a](/a) and https://fuz.dev\n\n> see ./b.md\n\n| [c](#c) |\n| - |\n| /d |';
+		const content = '- [a](/a) and https://fuz.dev\n\n> see ./b.md\n\n| [c](#c) |\n| - |\n| ../d |';
 		const body = render_mdz(content, true);
 		const links: Array<MdzNode> = [];
 		const walk = (nodes: Array<MdzNode>): void => {

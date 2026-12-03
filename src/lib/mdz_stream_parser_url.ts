@@ -7,7 +7,7 @@
  *  2. Confirmed mode: chars stream as text and on terminator a `wrap`
  *     opcode retroactively wraps the text node in a Link.
  *
- * Paths (`/...`, `./...`, `../...`) skip phase 1 — their prefix is validated
+ * Relative paths (`./...`, `../...`) skip phase 1 — their prefix is validated
  * by hold (require enough lookahead).
  *
  * @module
@@ -66,23 +66,6 @@ export const try_auto_url_forced = (state: MdzStreamParserState): TryResult => {
 	if (after === SPACE || after === NEWLINE) return 'not_match';
 
 	return scan_auto_link_forced(state, 'external');
-};
-
-/** @nodocs */
-export const try_auto_path_absolute = (state: MdzStreamParserState, forced = false): TryResult => {
-	// must be at a path boundary (start, whitespace, or `(`)
-	if (!is_path_boundary(state.prev_char, state.before_prev_char)) return 'not_match';
-
-	// reject // and /space
-	if (state.pos + 1 >= state.buffer.length) return forced ? 'not_match' : 'need_more';
-	const next = state.buffer.charCodeAt(state.pos + 1);
-	if (next === SLASH || next === SPACE || next === NEWLINE || next === TAB) {
-		return 'not_match';
-	}
-
-	if (forced) return scan_auto_link_forced(state, 'internal');
-	start_pending_url(state, 'internal');
-	return 'consumed';
 };
 
 /** @nodocs */
@@ -357,7 +340,7 @@ export const complete_pending_url = (state: MdzStreamParserState): void => {
 
 	const reference = mdz_trim_url_punctuation(pu.url_text);
 	if (reference.length === 0) return; // empty after trimming — text stays as plain text
-	// a bare path prefix (`./`, `/`) left after trimming isn't a path — text stays
+	// a bare path prefix (`./`, `../`) left after trimming isn't a path — text stays
 	if (pu.link_type === 'internal' && is_bare_path_prefix(reference)) return;
 
 	// for external URLs, must have content after protocol prefix

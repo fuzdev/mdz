@@ -110,7 +110,6 @@ import {
 	complete_pending_url,
 	process_url_content,
 	start_speculative_url,
-	try_auto_path_absolute,
 	try_auto_path_relative,
 	try_auto_url_forced
 } from './mdz_stream_parser_url.ts';
@@ -778,12 +777,7 @@ const process_inline = (state: MdzStreamParserState, forced: boolean): boolean =
 		}
 	}
 
-	// auto-detected paths
-	if (char_code === SLASH) {
-		const result = try_auto_path_absolute(state, forced);
-		if (result === 'consumed') return true;
-		if (result === 'need_more') return false;
-	}
+	// auto-detected relative paths
 	if (char_code === PERIOD) {
 		const result = try_auto_path_relative(state, forced);
 		if (result === 'consumed') return true;

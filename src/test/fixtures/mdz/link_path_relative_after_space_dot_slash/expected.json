@@ -4,29 +4,8 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "(. ",
+				"content": "(. /x)",
 				"start": 0,
-				"end": 3
-			},
-			{
-				"type": "Link",
-				"reference": "/x",
-				"children": [
-					{
-						"type": "Text",
-						"content": "/x",
-						"start": 3,
-						"end": 5
-					}
-				],
-				"link_type": "internal",
-				"start": 3,
-				"end": 5
-			},
-			{
-				"type": "Text",
-				"content": ")",
-				"start": 5,
 				"end": 6
 			}
 		],

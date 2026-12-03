@@ -10,24 +10,24 @@
 			},
 			{
 				"type": "Link",
-				"reference": "/docs/usage",
+				"reference": "./usage",
 				"children": [
 					{
 						"type": "Text",
-						"content": "/docs/usage",
+						"content": "./usage",
 						"start": 4,
-						"end": 15
+						"end": 11
 					}
 				],
 				"link_type": "internal",
 				"start": 4,
-				"end": 15
+				"end": 11
 			},
 			{
 				"type": "Text",
 				"content": " and ",
-				"start": 15,
-				"end": 20
+				"start": 11,
+				"end": 16
 			},
 			{
 				"type": "Link",
@@ -36,19 +36,19 @@
 					{
 						"type": "Text",
 						"content": "https://external.com",
-						"start": 20,
-						"end": 40
+						"start": 16,
+						"end": 36
 					}
 				],
 				"link_type": "external",
-				"start": 20,
-				"end": 40
+				"start": 16,
+				"end": 36
 			},
 			{
 				"type": "Text",
 				"content": " and ",
-				"start": 40,
-				"end": 45
+				"start": 36,
+				"end": 41
 			},
 			{
 				"type": "Link",
@@ -57,22 +57,22 @@
 					{
 						"type": "Text",
 						"content": "markdown",
-						"start": 46,
-						"end": 54
+						"start": 42,
+						"end": 50
 					}
 				],
 				"link_type": "external",
-				"start": 45,
-				"end": 72
+				"start": 41,
+				"end": 68
 			},
 			{
 				"type": "Text",
 				"content": " links.",
-				"start": 72,
-				"end": 79
+				"start": 68,
+				"end": 75
 			}
 		],
 		"start": 0,
-		"end": 79
+		"end": 75
 	}
 ]

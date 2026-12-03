@@ -272,33 +272,37 @@ describe('mdz_to_svelte', () => {
 			assert.ok(result.markup.includes('target="_blank"'));
 		});
 
-		test('renders auto-detected internal path', () => {
+		test('leaves a bare absolute path as text', () => {
 			const result = convert('see /docs/api');
-			assert.ok(result.markup.includes("href={resolve('docs/api')}"));
-			assert_import(result, 'resolve', '$app/paths', 'named');
+			assert.equal(result.markup, '<p>see /docs/api</p>');
+			assert.equal(result.imports.size, 0);
 		});
 
 		test('emits internal paths verbatim in pathname form', () => {
-			const result = convert('see /a/(b)/c and /a//b and /docs?y=1#x//z');
-			assert.ok(result.markup.includes("href={resolve('a/(b)/c')}"));
+			const result = convert('see [b](/a//b) and [c](/docs?y=1#x//z)');
 			assert.ok(result.markup.includes("href={resolve('a//b')}"));
 			assert.ok(result.markup.includes("href={resolve('docs?y=1#x//z')}"));
 			assert_import(result, 'resolve', '$app/paths', 'named');
 		});
 
-		test('emits `[x]` segments of hand-built trees in pathname form', () => {
-			const nodes: Array<MdzNode> = [
-				{
-					type: 'Link',
-					reference: '/a/[x]',
-					link_type: 'internal',
-					start: 0,
-					end: 6,
-					children: [{ type: 'Text', content: 'x', start: 0, end: 1 }]
-				}
-			];
-			const result = mdz_to_svelte(nodes, { components: {}, elements: {} });
-			assert.equal(result.markup, "<a href={resolve('a/[x]')}>x</a>");
+		// a markdown link's reference ends at its first `)` and can't hold `[`,
+		// so `(group)` and `[x]` segments reach the emitter only in a hand-built
+		// tree (or, for `(group)`, a relative path resolved against `base`)
+		test('emits `(group)` and `[x]` segments of hand-built trees in pathname form', () => {
+			for (const reference of ['/a/(b)/c', '/a/[x]']) {
+				const nodes: Array<MdzNode> = [
+					{
+						type: 'Link',
+						reference,
+						link_type: 'internal',
+						start: 0,
+						end: reference.length,
+						children: [{ type: 'Text', content: 'x', start: 0, end: 1 }]
+					}
+				];
+				const result = mdz_to_svelte(nodes, { components: {}, elements: {} });
+				assert.equal(result.markup, `<a href={resolve('${reference.slice(1)}')}>x</a>`);
+			}
 		});
 
 		test('collapses a leading `//` to stay under the base', () => {
@@ -620,7 +624,7 @@ describe('mdz_to_svelte', () => {
 		});
 
 		test('base does not affect absolute paths', () => {
-			const nodes = mdz_parse('see /docs/api');
+			const nodes = mdz_parse('see [api](/docs/api)');
 			const result = mdz_to_svelte(nodes, {
 				components: {},
 				elements: {},

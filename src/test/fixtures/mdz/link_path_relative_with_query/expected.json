@@ -4,33 +4,33 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "Jump to ",
+				"content": "Search at ",
 				"start": 0,
-				"end": 8
+				"end": 10
 			},
 			{
 				"type": "Link",
-				"reference": "/docs/api#api",
+				"reference": "./api?q=test",
 				"children": [
 					{
 						"type": "Text",
-						"content": "/docs/api#api",
-						"start": 8,
-						"end": 21
+						"content": "./api?q=test",
+						"start": 10,
+						"end": 22
 					}
 				],
 				"link_type": "internal",
-				"start": 8,
-				"end": 21
+				"start": 10,
+				"end": 22
 			},
 			{
 				"type": "Text",
-				"content": " for details.",
-				"start": 21,
-				"end": 34
+				"content": " for results.",
+				"start": 22,
+				"end": 35
 			}
 		],
 		"start": 0,
-		"end": 34
+		"end": 35
 	}
 ]

@@ -4,54 +4,54 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "See the API (",
+				"content": "See ",
 				"start": 0,
-				"end": 13
+				"end": 4
 			},
 			{
 				"type": "Link",
-				"reference": "/docs/api",
+				"reference": "/a//b",
 				"children": [
 					{
 						"type": "Text",
-						"content": "/docs/api",
-						"start": 13,
-						"end": 22
+						"content": "a",
+						"start": 5,
+						"end": 6
 					}
 				],
 				"link_type": "internal",
-				"start": 13,
-				"end": 22
+				"start": 4,
+				"end": 14
 			},
 			{
 				"type": "Text",
-				"content": ") and (see ",
-				"start": 22,
-				"end": 33
+				"content": " and ",
+				"start": 14,
+				"end": 19
 			},
 			{
 				"type": "Link",
-				"reference": "/docs",
+				"reference": "/docs?q=1#x//y",
 				"children": [
 					{
 						"type": "Text",
-						"content": "/docs",
-						"start": 33,
-						"end": 38
+						"content": "b",
+						"start": 20,
+						"end": 21
 					}
 				],
 				"link_type": "internal",
-				"start": 33,
+				"start": 19,
 				"end": 38
 			},
 			{
 				"type": "Text",
-				"content": ").",
+				"content": " here.",
 				"start": 38,
-				"end": 40
+				"end": 44
 			}
 		],
 		"start": 0,
-		"end": 40
+		"end": 44
 	}
 ]

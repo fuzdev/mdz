@@ -599,7 +599,7 @@ export const TEXT_CLASS_STOP = 1;
 export const TEXT_CLASS_NEWLINE = 2;
 /** `h`/`H` — potential URL scheme start, needs the prefix probe. @nodocs */
 export const TEXT_CLASS_URL = 4;
-/** `/` and `.` — potential path start, needs the `is_path_boundary` probe. @nodocs */
+/** `.` — potential relative-path start, needs the `is_path_boundary` probe. @nodocs */
 export const TEXT_CLASS_PATH = 8;
 /** `\` — a literal-pipe escape candidate inside table cells only. @nodocs */
 export const TEXT_CLASS_BACKSLASH = 16;
@@ -617,7 +617,6 @@ export const TEXT_SCAN_CLASS: Uint8Array = (() => {
 	t[NEWLINE] = TEXT_CLASS_NEWLINE;
 	t[H_LOWER] = TEXT_CLASS_URL;
 	t[H_UPPER] = TEXT_CLASS_URL;
-	t[SLASH] = TEXT_CLASS_PATH;
 	t[PERIOD] = TEXT_CLASS_PATH;
 	t[BACKSLASH] = TEXT_CLASS_BACKSLASH;
 	return t;
@@ -704,25 +703,25 @@ export const scan_uri_chars_end = (text: string, start: number, paren_opened: bo
 };
 
 /**
- * Whether an internal path reference is only its prefix (`/`, `./`, `../`)
+ * Whether an internal path reference is only its prefix (`./`, `../`)
  * with nothing after it — such a reference never links, since a path is its
  * prefix plus at least one URI char.
  *
  * @nodocs
  */
 export const is_bare_path_prefix = (reference: string): boolean =>
-	reference === '/' || reference === './' || reference === '../';
+	reference === './' || reference === '../';
 
 // the char code `distance` chars before `index`, or `-1` past the start of input
 const char_code_before = (text: string, index: number, distance: number): number =>
 	index >= distance ? text.charCodeAt(index - distance) : -1;
 
 /**
- * Whether an auto-detected path (`/…`, `./…`, `../…`) may start after the
+ * Whether an auto-detected path (`./…`, `../…`) may start after the
  * given characters: at the start of input, after a space, tab, or newline, or
  * after an opening `(` that is itself neither glued to a word char nor the
  * `](` of markdown link syntax. The paren case covers parenthesized
- * references like `(./foo.md)` and `(see /docs)` — a path opened by `(` ends
+ * references like `(./foo.md)` and `(see ./docs)` — a path opened by `(` ends
  * at its matching `)` (`scan_uri_chars_end`), and an unbalanced `)` after a
  * whitespace-opened path is trimmed by `mdz_trim_url_punctuation` — while
  * call-shaped `foo(./bar)` and a failed link's `[text](./foo bar)` stay
@@ -739,24 +738,6 @@ export const is_path_boundary = (prev: number, before_prev: number): boolean =>
 	prev === NEWLINE ||
 	prev === TAB ||
 	(prev === LEFT_PAREN && before_prev !== RIGHT_BRACKET && !is_word_char(before_prev));
-
-/**
- * Check if position in text is the start of an absolute path (starts with `/`).
- * Must sit at a path boundary (see `is_path_boundary`): start of input,
- * whitespace, or a `(` not glued to a word or a `]`.
- * Rejects `//` (comments/protocol-relative) and slash followed by whitespace.
- *
- * @nodocs
- */
-export const is_at_absolute_path = (text: string, index: number): boolean => {
-	if (text.charCodeAt(index) !== SLASH) return false;
-	if (!is_path_boundary(char_code_before(text, index, 1), char_code_before(text, index, 2))) {
-		return false;
-	}
-	if (index + 1 >= text.length) return false;
-	const next_char = text.charCodeAt(index + 1);
-	return next_char !== SLASH && next_char !== SPACE && next_char !== NEWLINE && next_char !== TAB;
-};
 
 /**
  * Check if position in text is the start of a relative path (`./` or `../`).

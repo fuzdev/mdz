@@ -1,4 +1,4 @@
-Auto-detected URLs (`https://...`, `/path`, `./relative`) are the one case where neither optimistic-open nor hold-until-terminator gives a good streaming feel.
+Auto-detected URLs (`https://...`, `./relative`) are the one case where neither optimistic-open nor hold-until-terminator gives a good streaming feel.
 
 If the parser opens a Link optimistically on every leading `h`, every word starting with h flashes blue before reverting. If it instead holds all bytes until a terminator, a 40-character URL creates a 40-character pause in the rendered output — readers see a stutter.
 

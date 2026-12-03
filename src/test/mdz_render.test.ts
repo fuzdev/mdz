@@ -117,25 +117,28 @@ describe('internal link hrefs', () => {
 		hrefs(render(Mdz, { props: { content } }).body);
 
 	test('keeps `(group)` segments', () => {
-		assert.deepEqual(render_hrefs('see /a/(b)/c'), ['/a/(b)/c']);
+		for (const reference of ['/a/(b)/c', '/docs#/(g)']) {
+			const body = render(MdzNodes, { props: { nodes: link_tree(reference) } }).body;
+			assert.deepEqual(hrefs(body), [reference]);
+		}
 	});
 
 	test('keeps empty segments', () => {
-		assert.deepEqual(render_hrefs('see /a//b and /a/b/'), ['/a//b', '/a/b/']);
+		assert.deepEqual(render_hrefs('see [a](/a//b) and [b](/a/b/)'), ['/a//b', '/a/b/']);
 	});
 
 	test('keeps fragments and queries verbatim', () => {
-		assert.deepEqual(render_hrefs('/docs#x /docs?y=1 /docs?y=1#x /docs#a//b /docs#/(g)'), [
+		assert.deepEqual(render_hrefs('[a](/docs#x) [b](/docs?y=1) [c](/docs?y=1#x) [d](/docs#a//b)'), [
 			'/docs#x',
 			'/docs?y=1',
 			'/docs?y=1#x',
-			'/docs#a//b',
-			'/docs#/(g)'
+			'/docs#a//b'
 		]);
 	});
 
 	test('keeps link-syntax references verbatim', () => {
-		// (a `)` ends the link reference, so `(group)` segments are autolink-only)
+		// (a `)` ends a link's reference, so `(group)` segments reach the
+		// renderer only through a relative path under `base` or a hand-built tree)
 		assert.deepEqual(render_hrefs('[x](/a//b?q=1#d//e)'), ['/a//b?q=1#d//e']);
 	});
 
@@ -163,11 +166,11 @@ describe('internal link hrefs', () => {
 
 	test('streaming renderer matches', () => {
 		assert.deepEqual(
-			stream_hrefs('see /a/(b)/c and /a//b#x', (r) => r),
+			stream_hrefs('see [a](/a/x) and [b](/a//b#x)', (r) => (r === '/a/x' ? '/a/(b)/c' : r)),
 			['/a/(b)/c', '/a//b#x']
 		);
 		assert.deepEqual(
-			stream_hrefs('see /a/x', () => '/a/[x]'),
+			stream_hrefs('see [x](/a/x)', () => '/a/[x]'),
 			['/a/[x]']
 		);
 	});

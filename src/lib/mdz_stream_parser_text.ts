@@ -80,7 +80,7 @@ export const consume_text_run = (state: MdzStreamParserState): void => {
 				break;
 			}
 		} else if ((char_class & TEXT_CLASS_PATH) !== 0) {
-			// path (`/` or `.`): only break at a plausible path start — the run
+			// relative path (`.`): only break at a plausible path start — the run
 			// start's lookbehind is the incoming `prev_char`
 			if (
 				is_path_boundary(

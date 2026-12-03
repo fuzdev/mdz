@@ -1,0 +1,15 @@
+[
+	{
+		"type": "Paragraph",
+		"children": [
+			{
+				"type": "Text",
+				"content": "/docs at the start of input stays text.\n/next at a line start, see /docs/api, (/docs/api), (see /docs), a\t/tab, and an IPv6 client's /64.",
+				"start": 0,
+				"end": 137
+			}
+		],
+		"start": 0,
+		"end": 137
+	}
+]
