@@ -38,8 +38,7 @@ mdz auto-links three patterns:
 - `./path` - relative internal paths (same directory)
 - `../path` - relative internal paths (parent directory)
 
-A bare `/path` stays text — an absolute internal link is written
-`[text](/path)`. Absolute references render verbatim under the base via
+Absolute references (`[text](/path)`) render verbatim under the base via
 SvelteKit `resolve()`'s pathname form (never a route id, so `(group)`
 segments, interior `//`, and `[...]` stay as written; a leading `/` or `\`
 run collapses to one `/`).

@@ -227,10 +227,7 @@
 			<tr>
 				<td>relative path links</td>
 				<td>not auto-linked</td>
-				<td>
-					<code>./path</code> and <code>../path</code> auto-link; a bare <code>/path</code> stays
-					text — write <code>[text](/path)</code>
-				</td>
+				<td><code>./path</code> and <code>../path</code> auto-link</td>
 			</tr>
 		</tbody>
 	</table>
