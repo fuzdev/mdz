@@ -89,6 +89,29 @@ describe('streaming held-candidate scans stay linear', () => {
 			assert.isAbove(feed_once(input), 0);
 		}
 	);
+	test(
+		'rejected emphasis delimiters (closer scans end at the next candidate)',
+		{ timeout: GUARD_TIMEOUT },
+		() => {
+			// every `**` fails a boundary, so each open attempt scans for its first
+			// closer candidate — consecutive scans must cover disjoint ranges
+			assert.isAbove(feed_chunked('**a**b ** c '.repeat(BIG / 12)), 0);
+			// one long paragraph of openers whose candidates all follow whitespace
+			assert.isAbove(feed_chunked('**a '.repeat(BIG / 4)), 0);
+		}
+	);
+	test(
+		'rejected emphasis delimiters on one long list-item line (run-boundary probe stays windowed)',
+		{ timeout: GUARD_TIMEOUT },
+		() => {
+			// inside an open list each open probes for list structure before its
+			// closer candidate; a newline search past the candidate rescans the
+			// rest of the line per open. Large because the quadratic term is a
+			// raw scan, invisible to `mdz_debug_work`
+			assert.isAbove(feed_once('- ' + '**a '.repeat(BIG * 3)), 0);
+			assert.isAbove(feed_once('- ' + '_a '.repeat(BIG * 3)), 0);
+		}
+	);
 	test('deep nesting stays linear (iterative streaming path)', { timeout: GUARD_TIMEOUT }, () => {
 		assert.isAbove(feed_once('['.repeat(50_000) + 'x'), 0);
 	});

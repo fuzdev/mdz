@@ -16,15 +16,8 @@
 				"end": 8
 			},
 			{
-				"type": "Italic",
-				"children": [
-					{
-						"type": "Text",
-						"content": "unclosed ",
-						"start": 9,
-						"end": 18
-					}
-				],
+				"type": "Text",
+				"content": "_unclosed _",
 				"start": 8,
 				"end": 19
 			}

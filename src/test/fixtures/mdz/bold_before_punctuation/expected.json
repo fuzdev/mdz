@@ -1,0 +1,66 @@
+[
+	{
+		"type": "Paragraph",
+		"children": [
+			{
+				"type": "Bold",
+				"children": [
+					{
+						"type": "Text",
+						"content": "Note:",
+						"start": 2,
+						"end": 7
+					}
+				],
+				"start": 0,
+				"end": 9
+			},
+			{
+				"type": "Text",
+				"content": " text, ",
+				"start": 9,
+				"end": 16
+			},
+			{
+				"type": "Bold",
+				"children": [
+					{
+						"type": "Text",
+						"content": "bold",
+						"start": 18,
+						"end": 22
+					}
+				],
+				"start": 16,
+				"end": 24
+			},
+			{
+				"type": "Text",
+				"content": "'s and (",
+				"start": 24,
+				"end": 32
+			},
+			{
+				"type": "Bold",
+				"children": [
+					{
+						"type": "Text",
+						"content": "x",
+						"start": 34,
+						"end": 35
+					}
+				],
+				"start": 32,
+				"end": 37
+			},
+			{
+				"type": "Text",
+				"content": ").",
+				"start": 37,
+				"end": 39
+			}
+		],
+		"start": 0,
+		"end": 39
+	}
+]

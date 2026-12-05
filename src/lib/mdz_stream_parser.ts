@@ -93,7 +93,7 @@ import {
 import { process_list_line, try_list_start } from './mdz_stream_parser_list.ts';
 import { close_table, process_table_line, try_table_start } from './mdz_stream_parser_table.ts';
 import {
-	check_close_word_boundary,
+	check_close_boundary,
 	close_delimiter,
 	process_code_content,
 	try_code,
@@ -131,11 +131,12 @@ import { consume_delimiter_as_text, consume_text_run } from './mdz_stream_parser
  *
  * - **Backtick-adjacent chunking** — an inline-code candidate held across
  *   chunks can make its text-vs-code decision bounded by a wrongly-optimistic
- *   italic (opened before its failed closer was visible), where the one-shot
- *   parse greedy-rejects that italic and scans unbounded — `` _`__` ``
- *   chunked at the italic stays flat text where one-shot parses the code span.
- *   Italic is the only wedge (the only delimiter whose one-shot form rejects
- *   on a failed first closer); see `try_code`'s hold and `code_search_limit`.
+ *   span (a bold, italic, or strikethrough opened before its failed closer
+ *   was visible), where the one-shot parse greedy-rejects that span and scans
+ *   unbounded — `` _`__` `` chunked at the italic stays flat text where
+ *   one-shot parses the code span. Any emphasis delimiter can be the wedge
+ *   (all three reject on a failed first closer); see `try_code`'s hold and
+ *   `code_search_limit`.
  * - **Optimistic inline code unclosed at EOF** — a `` ` `` that opened
  *   optimistically consumes its tail as raw code text, so formatting and
  *   auto-links inside it never form (`x **b** z` and `(./a.md)` after an
@@ -693,11 +694,18 @@ const process_inline = (state: MdzStreamParserState, forced: boolean): boolean =
 			state.buffer.charCodeAt(state.pos + 1) === char_code
 		) {
 			const node_type = char_code === ASTERISK ? 'Bold' : 'Strikethrough';
+			const delimiter = char_code === ASTERISK ? '**' : '~~';
 			const open_idx = find_open(state, node_type);
 			if (open_idx !== -1) {
-				return close_delimiter(state, open_idx);
+				// hold: the char after a potential closer decides its boundary
+				if (!forced && state.pos + 2 >= state.buffer.length) return false;
+				if (check_close_boundary(state, delimiter)) {
+					return close_delimiter(state, open_idx);
+				}
+				// failed closer — same handling as italic below
+				revert_failed_close(state, open_idx);
 			}
-			return try_double_delimiter(state, char_code === ASTERISK ? '**' : '~~', node_type, forced);
+			return try_double_delimiter(state, delimiter, node_type, forced);
 		}
 
 		if (!forced) {
@@ -715,7 +723,7 @@ const process_inline = (state: MdzStreamParserState, forced: boolean): boolean =
 		if (open_idx !== -1) {
 			// hold: the char after a potential closer decides its boundary
 			if (!forced && state.pos + 1 >= state.buffer.length) return false;
-			if (check_close_word_boundary(state)) {
+			if (check_close_boundary(state, '_')) {
 				return close_delimiter(state, open_idx);
 			}
 			// failed closer: the one-shot parse greedy-rejects the opener at

@@ -98,6 +98,16 @@ describe('parser scan work is sub-quadratic (deterministic)', () => {
 		);
 	});
 
+	test('sync: rejected emphasis delimiters (first candidate decides, no rescans)', () => {
+		// every `**` fails a boundary — an intraword closer, then an opener
+		// before whitespace — so each one's closer search must stay memoized
+		assert_subquadratic(
+			'rejected **',
+			[2000, 4000, 8000].map((n) => '**a**b ** c '.repeat(n / 12)),
+			sync_work
+		);
+	});
+
 	test('streaming: hold-line code (buffer_index_of memo)', () => {
 		assert_subquadratic(
 			'hold code',

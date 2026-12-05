@@ -815,11 +815,19 @@ describe('MdzStreamParser opcodes', () => {
 			'_x ~~y ./a_b z~~',
 			// a valid italic closer inside the link leaves inner spans literal
 			'_x **see ./a_ y**',
-			// `**`/`~~` pair with the first occurrence unconditionally, runs included
+			// `**`/`~~` pair with a first occurrence whose closing boundary holds,
+			// runs included
 			'**a ./b***c d**',
 			'~~a ./b~~~c d~~',
 			'**a ./b** c**',
 			'~~a ./b~~ c~~',
+			// a first occurrence followed by a word char is rejected alone, like
+			// italic's; inner spans survive, and several can reject at once
+			'**a ./b**c d**',
+			'~~a ./b~~c d~~',
+			'**a _see ./b**c_ d**',
+			'**x ~~y _z ./a**b~~c_d w_ v~~ u**',
+			'~~x **y ./a~~b z** w~~',
 			'_a **b ./c_d** e',
 			'**a _b ./c_ d** e_'
 		];

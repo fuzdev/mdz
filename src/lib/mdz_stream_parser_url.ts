@@ -23,7 +23,7 @@ import {
 	SLASH,
 	ascii_to_lower,
 	is_bare_path_prefix,
-	is_italic_boundary_blocker,
+	is_delimiter_outer_blocker,
 	scan_uri_chars_end,
 	is_path_boundary,
 	is_valid_path_char,
@@ -265,18 +265,17 @@ const char_after_pos = (state: MdzStreamParserState): number =>
  * link's reference is that first occurrence, and the lexer's outcome depends
  * on the span:
  *
- * - `**` and `~~` pair with the occurrence unconditionally; the span's children
- *   lex bounded by it, the link overruns it, and the opener stays literal —
- *   as does every delimiter, tag, and code opener lexed inside the span (each
+ * - A candidate with a valid closing boundary pairs: the span's children lex
+ *   bounded by it, the link overruns it, and the opener stays literal — as
+ *   does every delimiter, tag, and code opener lexed inside the span (each
  *   bounded by the swallowed closer). Markdown links aren't bounded by an
  *   enclosing span, so Link frames survive.
- * - `_` first checks the candidate's closing boundary (`is_italic_boundary_blocker`
- *   on the char after it). A blocked candidate rejects only the opener — the
- *   span's content then lexes unbounded, so inner spans survive — while a
- *   valid one pairs and overruns like the doubled delimiters.
+ * - A candidate with a blocked closing boundary (`is_delimiter_outer_blocker`
+ *   on the char after it) rejects only the opener — the span's content then
+ *   lexes unbounded, so inner spans survive.
  *
  * So: the lowest span in the current run that pairs inside the reference is
- * reverted along with every non-Link frame above it, and an italic below it
+ * reverted along with every non-Link frame above it, and each span below it
  * with a blocked candidate is reverted alone (mid-stack, frames above it kept).
  * Called after the link's `wrap`/`close` is emitted, so a pending wrap never
  * outlives an enclosing revert.
@@ -299,27 +298,29 @@ const revert_spans_closed_inside = (
 		}
 	}
 	let paired = -1; // lowest span pairing inside the reference
-	let rejected_italic = -1; // an italic whose candidate's boundary is blocked
+	const rejected: Array<number> = []; // spans whose candidate's boundary is blocked, ascending
 	for (let i = run_start; i < state.stack.length && paired === -1; i++) {
 		const entry = state.stack[i]!;
-		if (entry.node_type === 'Bold' || entry.node_type === 'Strikethrough') {
-			if (reference.includes(entry.delimiter)) paired = i;
-		} else if (entry.node_type === 'Italic') {
-			const k = reference.indexOf('_');
-			if (k === -1) continue;
-			const after = k + 1 < scanned.length ? scanned.charCodeAt(k + 1) : after_scanned;
-			if (after !== -1 && is_italic_boundary_blocker(after)) rejected_italic = i;
-			else paired = i;
-		}
+		const { node_type, delimiter } = entry;
+		if (node_type !== 'Bold' && node_type !== 'Strikethrough' && node_type !== 'Italic') continue;
+		const k = reference.indexOf(delimiter);
+		if (k === -1) continue;
+		// the candidate's inner side is a reference char, never whitespace, so
+		// only its outer side can block it
+		const after_index = k + delimiter.length;
+		const after = after_index < scanned.length ? scanned.charCodeAt(after_index) : after_scanned;
+		if (after !== -1 && is_delimiter_outer_blocker(after, delimiter)) rejected.push(i);
+		else paired = i;
 	}
 	if (paired !== -1) {
 		for (let i = state.stack.length - 1; i >= paired; i--) {
 			if (state.stack[i]!.node_type !== 'Link') revert_failed_close(state, i);
 		}
 	}
-	// below `paired` (or with nothing paired) — indices below it are unchanged
-	if (rejected_italic !== -1 && (paired === -1 || rejected_italic < paired)) {
-		revert_failed_close(state, rejected_italic);
+	// below `paired` (or with nothing paired) — highest first, so the indices
+	// below each revert stay valid
+	for (let r = rejected.length - 1; r >= 0; r--) {
+		revert_failed_close(state, rejected[r]!);
 	}
 };
 

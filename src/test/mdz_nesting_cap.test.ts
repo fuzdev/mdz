@@ -84,7 +84,7 @@ const BATTERY: Array<[string, string]> = [
 	['<a>_x</a>_', 'Paragraph(Element:a("_x") "_")'],
 	['<a>[x</a>](/u)', 'Paragraph("<a>" Link:/u("x</a>"))'],
 	['<a><b>x</a></b>', 'Paragraph(Element:a("<b>x") "</b>")'],
-	['**a<a>b**c</a>d', 'Paragraph(Bold("a<a>b") "c</a>d")'],
+	['**a<a>b** c</a>d', 'Paragraph(Bold("a<a>b") " c</a>d")'],
 	// links with delimiters / nesting
 	['[a `b ] c`](/u)', 'Paragraph(Link:/u("a " `b ] c`))'],
 	['[a[b](/u)', 'Paragraph("[a" Link:/u("b"))'],
@@ -237,7 +237,7 @@ describe('inline nesting-depth cap', () => {
 describe('cap-saturating asymmetric prefix — accepted sync↔stream divergence', () => {
 	// The cap counts OPTIMISTIC opens toward the streaming `open_link_tag_depth`,
 	// but the sync tag path prechecks for a closer before opening — so a run of
-	// CAP+ *unclosed* `<a>` (or a `[** ` chain) saturates the streaming cap and
+	// CAP+ *unclosed* `<a>` (or a `[**a [b** ` chain) saturates the streaming cap and
 	// suppresses a following valid `[x](/u)` that the sync oracle still forms.
 	// Adversarial-only (unreachable in real content); streaming can't precheck
 	// closers (append-only), so this is documented, not fixed. It refutes the
@@ -248,7 +248,11 @@ describe('cap-saturating asymmetric prefix — accepted sync↔stream divergence
 	// each shape: a depth-saturating prefix of `n` opens, then a valid link
 	const shapes: Array<[string, (n: number) => string]> = [
 		['unclosed <a> prefix', (n) => '<a>'.repeat(n) + '[x](/u)'],
-		['[** delimiter chain', (n) => '[** '.repeat(n) + '[x](/u)']
+		// `n` brackets, paired up around bold spans that close across them
+		[
+			'[**a [b** delimiter chain',
+			(n) => '['.repeat(n & 1) + '[**a [b** '.repeat(n >> 1) + '[x](/u)'
+		]
 	];
 
 	for (const [label, build] of shapes) {

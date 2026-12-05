@@ -1,0 +1,47 @@
+[
+	{
+		"type": "Paragraph",
+		"children": [
+			{
+				"type": "Strikethrough",
+				"children": [
+					{
+						"type": "Text",
+						"content": "old",
+						"start": 2,
+						"end": 5
+					}
+				],
+				"start": 0,
+				"end": 7
+			},
+			{
+				"type": "Text",
+				"content": ", ",
+				"start": 7,
+				"end": 9
+			},
+			{
+				"type": "Strikethrough",
+				"children": [
+					{
+						"type": "Text",
+						"content": "gone",
+						"start": 11,
+						"end": 15
+					}
+				],
+				"start": 9,
+				"end": 17
+			},
+			{
+				"type": "Text",
+				"content": ".",
+				"start": 17,
+				"end": 18
+			}
+		],
+		"start": 0,
+		"end": 18
+	}
+]

@@ -4,28 +4,27 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "snake",
+				"content": "snake**",
 				"start": 0,
-				"end": 5
+				"end": 7
 			},
 			{
-				"type": "Bold",
+				"type": "Italic",
 				"children": [
 					{
-						"type": "Italic",
-						"children": [
-							{
-								"type": "Text",
-								"content": "case",
-								"start": 8,
-								"end": 12
-							}
-						],
-						"start": 7,
-						"end": 13
+						"type": "Text",
+						"content": "case",
+						"start": 8,
+						"end": 12
 					}
 				],
-				"start": 5,
+				"start": 7,
+				"end": 13
+			},
+			{
+				"type": "Text",
+				"content": "**",
+				"start": 13,
 				"end": 15
 			}
 		],

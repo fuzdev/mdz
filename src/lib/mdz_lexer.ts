@@ -15,7 +15,8 @@ import {
 	is_word_char,
 	is_valid_path_char,
 	is_bare_path_prefix,
-	is_italic_boundary_blocker,
+	is_delimiter_inner_blocker,
+	is_delimiter_outer_blocker,
 	scan_uri_chars_end,
 	mdz_trim_url_punctuation,
 	BACKTICK,
@@ -1484,6 +1485,13 @@ export class MdzLexer {
 			return;
 		}
 
+		// Check opening boundary
+		if (!this.#can_open_delimiter(start, delimiter)) {
+			this.#index += 2;
+			this.#emit_text(delimiter, start);
+			return;
+		}
+
 		// Find closing delimiter within current search boundary
 		const search_end = Math.min(this.#max_search_index, this.#text.length);
 		let close_index = this.#index_of(delimiter, start + 2);
@@ -1492,6 +1500,14 @@ export class MdzLexer {
 		}
 		if (close_index === -1) {
 			// Unclosed
+			this.#index += 2;
+			this.#emit_text(delimiter, start);
+			return;
+		}
+
+		// Check closing boundary — the first candidate decides, so a failed one
+		// leaves the opener literal rather than scanning on for another
+		if (!this.#can_close_delimiter(close_index, delimiter)) {
 			this.#index += 2;
 			this.#emit_text(delimiter, start);
 			return;
@@ -1547,8 +1563,8 @@ export class MdzLexer {
 	#tokenize_italic(): void {
 		const start = this.#index;
 
-		// Check opening word boundary
-		if (!this.#is_at_word_boundary(this.#index, true, false)) {
+		// Check opening boundary
+		if (!this.#can_open_delimiter(start, '_')) {
 			this.#index++;
 			this.#emit_text('_', start);
 			return;
@@ -1566,8 +1582,8 @@ export class MdzLexer {
 			return;
 		}
 
-		// Check closing word boundary
-		if (!this.#is_at_word_boundary(close_index + 1, false, true)) {
+		// Check closing boundary — the first candidate decides
+		if (!this.#can_close_delimiter(close_index, '_')) {
 			this.#index++;
 			this.#emit_text('_', start);
 			return;
@@ -2241,23 +2257,30 @@ export class MdzLexer {
 	}
 
 	/**
-	 * Word-boundary check for the italic delimiter (the only delimiter with
-	 * boundary rules — `**`/`~~` pair anywhere). `_` is self-opaque — it
-	 * counts as a word char in its own boundary checks, so runs like
-	 * `__init__` never form open/close pairs — while other delimiters stay
-	 * transparent (so `_~~x~~_` nests).
+	 * Whether the delimiter at `index` may open: not after a word char (or, for
+	 * the self-opaque `_`, another `_` — so runs like `__init__` never pair),
+	 * and not before whitespace or the end of the text. One rule for `**`, `_`,
+	 * and `~~`; other delimiters stay transparent to it (so `_~~x~~_` nests).
 	 */
-	#is_at_word_boundary(index: number, check_before: boolean, check_after: boolean): boolean {
-		if (check_before && index > 0 && is_italic_boundary_blocker(this.#text.charCodeAt(index - 1))) {
+	#can_open_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
+		if (index > 0 && is_delimiter_outer_blocker(this.#text.charCodeAt(index - 1), delimiter)) {
 			return false;
 		}
-		if (
-			check_after &&
-			index < this.#text.length &&
-			is_italic_boundary_blocker(this.#text.charCodeAt(index))
-		) {
-			return false;
-		}
-		return true;
+		const after = index + delimiter.length;
+		return after < this.#text.length && !is_delimiter_inner_blocker(this.#text.charCodeAt(after));
+	}
+
+	/**
+	 * Whether the delimiter at `index` may close — the mirror of
+	 * `#can_open_delimiter`: not after whitespace, and not before a word char
+	 * (or `_`, for `_`). The end of the text is a valid boundary.
+	 */
+	#can_close_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
+		if (is_delimiter_inner_blocker(this.#text.charCodeAt(index - 1))) return false;
+		const after = index + delimiter.length;
+		return (
+			after >= this.#text.length ||
+			!is_delimiter_outer_blocker(this.#text.charCodeAt(after), delimiter)
+		);
 	}
 }

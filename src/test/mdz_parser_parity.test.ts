@@ -5,7 +5,7 @@
  * `mdz_parse` is the canonical reference; divergences are bugs. The known
  * residual divergence classes are backtick-adjacent adversarial chunking (an
  * inline-code candidate held across chunks decides text-vs-code bounded by a
- * wrongly-optimistic italic the one-shot parse greedy-rejects — locked by the
+ * wrongly-optimistic span the one-shot parse greedy-rejects — locked by the
  * expected-divergence battery below), optimistic inline code left unclosed at
  * EOF (its tail was consumed as raw code text, so formatting and auto-links in
  * it never form — also locked below), spans crossing a markdown link's `]`
@@ -561,11 +561,82 @@ describe('mdz parser parity', () => {
 		}
 	});
 
+	describe('emphasis boundary rule', () => {
+		// one rule for `**`, `_`, and `~~`: an opener can't follow a word char
+		// or precede whitespace, a closer can't follow whitespace or precede a
+		// word char, and the first closer candidate decides. Small chunks put
+		// every hold in play — the doubling hold, the char after an opener, and
+		// the char after a closer — and the failed-closer revert.
+		for (const input of [
+			// intraword, each side
+			'foo**bar**baz',
+			'foo**bar**',
+			'**foo**bar',
+			'a~~b~~c',
+			'**404**s and **403**s',
+			'1**2 and 2**2',
+			// inner whitespace, each side
+			'** x **',
+			'**x **',
+			'** x**',
+			'~~ x ~~',
+			'_ x _',
+			'_x _',
+			'_ x_',
+			'2 ** 3 ** 4',
+			'**a\n**',
+			'**\na**',
+			'**a\t**',
+			// boundaries that hold
+			'**Note:** text',
+			"**bold**'s",
+			'(**x**) "**y**" **z**.',
+			'**a**, **b**; ~~c~~!',
+			'这是**重要**的',
+			'é_x_é',
+			// a failed first candidate leaves the opener literal and the scan
+			// re-synchronizes on the next valid pair
+			'**a**b **c**',
+			'a ** b **c** d **e**',
+			'**bold **again** text**',
+			'~~a~~b ~~c~~',
+			'_a_b _c_',
+			'**a ** b**',
+			// a failed closer inside another span reverts mid-stack
+			'_a **b**c d_ **e**',
+			'**a _b_c d** _e_',
+			'~~a **b**c d~~',
+			'**a ~~b~~c _d_ e**',
+			// runs keep their shape
+			'***x***',
+			'**a *b***',
+			'~~~x~~~',
+			'****',
+			'** **',
+			// at the end of input the outer boundary holds
+			'a **b**',
+			'a ~~b~~',
+			'a **b** ',
+			'**a',
+			'**',
+			'a **'
+		]) {
+			test(`one-shot matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				assert.deepEqual(stream_parse_text(input), mdz_parse(input));
+			});
+			test(`chunked matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				for (const chunk_size of [1, 2, 3]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), mdz_parse(input));
+				}
+			});
+		}
+	});
+
 	describe('strikethrough (GFM ~~)', () => {
-		// `~~` is a doubled delimiter like `**` — no word-boundary checks,
-		// first closer wins; a single `~` is literal everywhere (so `~/dev/…`
-		// home paths never open a span). Chunk size 1 splits `~~` across
-		// feeds, exercising the doubled-delimiter hold.
+		// `~~` is a doubled delimiter like `**`, under the same boundary rule;
+		// a single `~` is literal everywhere (so `~/dev/…` home paths never
+		// open a span). Chunk size 1 splits `~~` across feeds, exercising the
+		// doubled-delimiter hold.
 		for (const input of [
 			'~~struck~~',
 			'a ~~b~~ c',
@@ -844,17 +915,16 @@ describe('mdz parser parity', () => {
 
 	describe('backtick-adjacent divergence class (documented, expected)', () => {
 		// the residual backtick-adjacent class, locked so the claim stays honest:
-		// an italic that opened optimistically (no closer in buffer — `'pending'`)
+		// a span that opened optimistically (no closer in buffer — `'pending'`)
 		// bounds a later inline-code candidate via `code_search_limit`, so the
 		// backtick decides text-vs-code against a wrongly-open frame the one-shot
-		// parse never has — one-shot greedy-rejects that italic at its first
+		// parse never has — one-shot greedy-rejects that span at its first
 		// failed closer candidate, leaving the code scan unbounded. The text
 		// decision is irrevocable (corrections are reified opcodes, never a
-		// re-parse), so the later italic revert can't resurrect the code span.
-		// Italic is the only wedge: it's the only delimiter whose one-shot form
-		// rejects on a failed first closer (`_` is self-opaque), so bold/strike
-		// optimism always reconverges. Requires an `_`-bearing code span chunked
-		// so the italic opens before the span's closing backtick is visible.
+		// re-parse), so the later revert can't resurrect the code span.
+		// Any emphasis delimiter can be the wedge — all three reject on a failed
+		// first closer. Requires a code span holding that failing candidate,
+		// chunked so the span opens before the closing backtick is visible.
 		const cases: Array<{ input: string; chunked: Array<MdzNode> }> = [
 			{
 				input: '_`__`',
@@ -877,6 +947,17 @@ describe('mdz parser parity', () => {
 						end: 5
 					}
 				]
+			},
+			{
+				input: '**`**a`',
+				chunked: [
+					{
+						type: 'Paragraph',
+						children: [{ type: 'Text', content: '**`**a`', start: 0, end: 7 }],
+						start: 0,
+						end: 7
+					}
+				]
 			}
 		];
 		for (const { input, chunked } of cases) {
@@ -884,7 +965,7 @@ describe('mdz parser parity', () => {
 				assert.deepEqual(stream_parse_text(input), mdz_parse(input));
 			});
 			test(`chunked diverges as documented for ${JSON.stringify(input)}`, () => {
-				// the adversarial boundary: the italic and the backtick arrive
+				// the adversarial boundary: the opener and the backtick arrive
 				// before the code span's interior — chunk size 2 and char-by-char
 				// both place it there
 				for (const chunk_size of [1, 2]) {

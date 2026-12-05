@@ -1,0 +1,47 @@
+[
+	{
+		"type": "Paragraph",
+		"children": [
+			{
+				"type": "Text",
+				"content": "a ** b ",
+				"start": 0,
+				"end": 7
+			},
+			{
+				"type": "Bold",
+				"children": [
+					{
+						"type": "Text",
+						"content": "c",
+						"start": 9,
+						"end": 10
+					}
+				],
+				"start": 7,
+				"end": 12
+			},
+			{
+				"type": "Text",
+				"content": " d ",
+				"start": 12,
+				"end": 15
+			},
+			{
+				"type": "Bold",
+				"children": [
+					{
+						"type": "Text",
+						"content": "e",
+						"start": 17,
+						"end": 18
+					}
+				],
+				"start": 15,
+				"end": 20
+			}
+		],
+		"start": 0,
+		"end": 20
+	}
+]

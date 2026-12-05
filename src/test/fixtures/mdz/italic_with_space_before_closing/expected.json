@@ -3,15 +3,8 @@
 		"type": "Paragraph",
 		"children": [
 			{
-				"type": "Italic",
-				"children": [
-					{
-						"type": "Text",
-						"content": "text ",
-						"start": 1,
-						"end": 6
-					}
-				],
+				"type": "Text",
+				"content": "_text _",
 				"start": 0,
 				"end": 7
 			}

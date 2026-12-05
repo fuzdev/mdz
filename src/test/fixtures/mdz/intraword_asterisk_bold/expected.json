@@ -4,27 +4,8 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "foo",
+				"content": "foo**bar**baz",
 				"start": 0,
-				"end": 3
-			},
-			{
-				"type": "Bold",
-				"children": [
-					{
-						"type": "Text",
-						"content": "bar",
-						"start": 5,
-						"end": 8
-					}
-				],
-				"start": 3,
-				"end": 10
-			},
-			{
-				"type": "Text",
-				"content": "baz",
-				"start": 10,
 				"end": 13
 			}
 		],

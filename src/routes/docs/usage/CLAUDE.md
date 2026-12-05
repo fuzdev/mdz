@@ -57,8 +57,8 @@ fixpoint, trailing punctuation (`.,;:!?`) and an unbalanced trailing `)`. A
 reference left with nothing after its prefix (`./`, `../`, `https://`)
 doesn't link. A span whose first closer candidate falls inside an auto-link
 stays literal in both parsers, along with the spans inside it — unless the
-candidate is an intraword `_`, which rejects only that italic opener; the
-streaming parser resolves these when the link completes.
+candidate fails its closer check (a word char follows it), which rejects only
+that opener; the streaming parser resolves these when the link completes.
 
 `javascript:`, `data:`, and other non-`http(s)` URI schemes are stripped at
 render time by `mdz_is_safe_reference` — the link's display text renders as

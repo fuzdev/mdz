@@ -4,27 +4,8 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "123",
+				"content": "123**bold**_italic_456",
 				"start": 0,
-				"end": 3
-			},
-			{
-				"type": "Bold",
-				"children": [
-					{
-						"type": "Text",
-						"content": "bold",
-						"start": 5,
-						"end": 9
-					}
-				],
-				"start": 3,
-				"end": 11
-			},
-			{
-				"type": "Text",
-				"content": "_italic_456",
-				"start": 11,
 				"end": 22
 			}
 		],

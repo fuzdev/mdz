@@ -10,7 +10,8 @@ import {
 	NEWLINE,
 	RIGHT_ANGLE,
 	UNDERSCORE,
-	is_italic_boundary_blocker,
+	is_delimiter_inner_blocker,
+	is_delimiter_outer_blocker,
 	is_line_whitespace,
 	mdz_blockquote_line_has_content,
 	mdz_match_blockquote_prefix
@@ -58,6 +59,18 @@ const has_paragraph_break_between = (buffer: string, from: number, to: number): 
 };
 
 /**
+ * The index of the first newline in `[from, to)`, or -1. Bounded where
+ * `indexOf` isn't: an unbounded newline search from each candidate window
+ * scans to the end of a long line, going quadratic over its candidates.
+ */
+const index_of_newline_before = (buffer: string, from: number, to: number): number => {
+	for (let i = from; i < to; i++) {
+		if (buffer.charCodeAt(i) === NEWLINE) return i;
+	}
+	return -1;
+};
+
+/**
  * Whether the current inline run ends anywhere in `[from, to)` — a paragraph
  * break, or (inside an open list) a line that classifies as list structure
  * rather than continuation: blank, at or above the deepest marker's indent,
@@ -85,8 +98,8 @@ const has_run_boundary_between = (
 		return has_paragraph_break_between(buffer, from, to);
 	}
 	const deepest_indent = state.list_levels[state.list_levels.length - 1]!.indent;
-	let i = buffer.indexOf('\n', from);
-	while (i !== -1 && i < to) {
+	let i = index_of_newline_before(buffer, from, to);
+	while (i !== -1) {
 		const line_start = i + 1;
 		let j = line_start;
 		while (j < buffer.length && is_line_whitespace(buffer.charCodeAt(j))) {
@@ -114,34 +127,53 @@ const has_run_boundary_between = (
 				if (has_content) return true; // a quote opener interrupts the run
 			}
 		}
-		i = buffer.indexOf('\n', j); // continuation — classify the next line
+		i = index_of_newline_before(buffer, j, to); // continuation — classify the next line
 	}
 	return false;
+};
+
+// -- Emphasis delimiters (`**` bold, `_` italic, `~~` strikethrough) --
+
+/**
+ * Whether the emphasis delimiter at the parse position may open — the
+ * streaming analogue of the lexer's `#can_open_delimiter` plus its
+ * first-candidate closer check. One rule for `**`, `_`, and `~~`:
+ *
+ * - outer side: not after a word char (or, for the self-opaque `_`, another
+ *   `_` — so runs like `__init__` stay literal)
+ * - inner side: not before whitespace
+ * - greedy first-closer check: a visible closer candidate that fails its own
+ *   boundary rejects the open, matching the one-shot parse. No candidate in
+ *   the buffer opens optimistically while streaming — the revert machinery
+ *   corrects at the first failed closer or at run close — but at EOF
+ *   (`forced`) nothing can ever close it, so the delimiter is literal.
+ *
+ * @returns `true` to open, `false` for literal text, `null` to hold — the
+ *   char after the delimiter hasn't arrived (never in forced mode)
+ */
+const can_open_delimiter = (
+	state: MdzStreamParserState,
+	delimiter: '**' | '~~' | '_',
+	forced: boolean
+): boolean | null => {
+	if (state.prev_char !== -1 && is_delimiter_outer_blocker(state.prev_char, delimiter)) {
+		return false;
+	}
+	const after = state.pos + delimiter.length;
+	// at EOF with only the delimiter left it can never close; while streaming
+	// the next char decides the inner boundary
+	if (after >= state.buffer.length) return forced ? false : null;
+	if (is_delimiter_inner_blocker(state.buffer.charCodeAt(after))) return false;
+	const closer = scan_closer_boundary(state, delimiter, forced);
+	return !(closer === 'rejected' || (forced && closer === 'pending'));
 };
 
 // -- Bold / strikethrough (doubled-delimiter inlines) --
 
 /**
- * Whether a closing doubled delimiter exists in the remaining buffer with no
- * run boundary before it — the one-shot parse's open condition (the lexer's
- * `#tokenize_double_delimiter` under its `#max_search_index` bound). Only
- * consulted in forced mode, where the buffer is complete so a missing closer
- * is definitive. The boundary probe is bounded to the found-closer window,
- * same as `scan_closer_boundary`.
- */
-const has_double_closer = (state: MdzStreamParserState, delimiter: '**' | '~~'): boolean => {
-	const search_start = state.pos + 2;
-	const buffer = state.buffer;
-	const close_index = buffer.indexOf(delimiter, search_start);
-	if (close_index === -1) return false;
-	return !has_run_boundary_between(state, search_start, close_index, true);
-};
-
-/**
  * Try to open a doubled-delimiter inline (`**` bold, `~~` strikethrough) —
- * the streaming analogue of the lexer's `#tokenize_double_delimiter`. No
- * word-boundary checks, matching the one-shot parse: doubled delimiters are
- * unambiguous enough to pair anywhere, and the first closer wins.
+ * the streaming analogue of the lexer's `#tokenize_double_delimiter`, under
+ * the same boundary rule as `try_italic`.
  *
  * @nodocs
  */
@@ -153,16 +185,11 @@ export const try_double_delimiter = (
 ): boolean => {
 	// we know we're at the doubled delimiter (the caller checked both chars)
 	// and there's no matching open container
-	if (forced) {
-		// at EOF the closer scan has full information: open only when the
-		// one-shot parse would, otherwise the delimiter is literal text
-		if (!has_double_closer(state, delimiter)) {
-			consume_delimiter_as_text(state, delimiter);
-			return true;
-		}
-	} else if (state.pos + 2 >= state.buffer.length) {
-		// need at least one char after the delimiter to avoid an empty container
-		return false;
+	const can_open = can_open_delimiter(state, delimiter, forced);
+	if (can_open === null) return false; // hold for the char after the delimiter
+	if (!can_open) {
+		consume_delimiter_as_text(state, delimiter);
+		return true;
 	}
 
 	flush_text(state);
@@ -188,30 +215,9 @@ export const try_double_delimiter = (
  * @nodocs
  */
 export const try_italic = (state: MdzStreamParserState, forced = false): boolean => {
-	// opening boundary: reject after a word char, or after the delimiter
-	// itself — `_` is self-opaque, so runs like `__init__` stay literal
-	if (state.prev_char !== -1 && is_italic_boundary_blocker(state.prev_char)) {
-		consume_delimiter_as_text(state, '_');
-		return true;
-	}
-
-	// need at least one char after the delimiter
-	if (state.pos + 1 >= state.buffer.length) {
-		if (forced) {
-			// at EOF with only the delimiter left — treat as text
-			consume_delimiter_as_text(state, '_');
-			return true;
-		}
-		return false;
-	}
-
-	// greedy first-closer check: a visible closer with an invalid boundary
-	// kills the open ('rejected', matching the one-shot parse). No closer in
-	// the buffer ('pending') opens optimistically while streaming — the revert
-	// machinery corrects at the first failed closer or run close — but
-	// at EOF (forced) nothing can ever close it, so degrade to text.
-	const closer = scan_closer_boundary(state, forced);
-	if (closer === 'rejected' || (forced && closer === 'pending')) {
+	const can_open = can_open_delimiter(state, '_', forced);
+	if (can_open === null) return false; // hold for the char after the delimiter
+	if (!can_open) {
 		consume_delimiter_as_text(state, '_');
 		return true;
 	}
@@ -233,24 +239,24 @@ export const try_italic = (state: MdzStreamParserState, forced = false): boolean
 // -- Delimiter close (bold/italic/strikethrough) --
 
 /**
- * Whether the char after a closing italic candidate permits the close (only
- * `_` has close-boundary rules — `**`/`~~` close anywhere). Word chars and
- * `_` itself (self-opaque — `_x__` never closes on the first `_` of a run)
- * fail the boundary.
+ * Whether the delimiter at the parse position may close its open span — the
+ * streaming analogue of the lexer's `#can_close_delimiter`: not after
+ * whitespace, and not before a word char (or `_`, for the self-opaque `_` —
+ * `_x__` never closes on the first `_` of a run).
  *
- * At end of buffer the boundary is treated as valid — only reachable in
+ * At end of buffer the outer boundary is treated as valid — only reachable in
  * forced mode, where end-of-input is a true boundary; while streaming,
  * `process_inline` holds the closer decision until the next char arrives.
  *
  * @nodocs
  */
-export const check_close_word_boundary = (state: MdzStreamParserState): boolean => {
-	const next_pos = state.pos + 1;
-	if (next_pos < state.buffer.length) {
-		const next = state.buffer.charCodeAt(next_pos);
-		return !is_italic_boundary_blocker(next);
-	}
-	return true;
+export const check_close_boundary = (state: MdzStreamParserState, delimiter: string): boolean => {
+	if (is_delimiter_inner_blocker(state.prev_char)) return false;
+	const next_pos = state.pos + delimiter.length;
+	return (
+		next_pos >= state.buffer.length ||
+		!is_delimiter_outer_blocker(state.buffer.charCodeAt(next_pos), delimiter)
+	);
 };
 
 /**
@@ -288,19 +294,20 @@ export const close_delimiter = (state: MdzStreamParserState, stack_idx: number):
 };
 
 /**
- * Scan for the first potential closing `_` and check its word boundary (only
- * italic has closer-boundary rules). Returns a tri-state:
- * - `'confirmed'`: closer found in buffer with valid word boundary
- * - `'rejected'`: closer found but with invalid word boundary (greedy first-match fails)
- * - `'pending'`: no closer in buffer yet, or can't determine boundary
+ * Scan for the first potential closer of the delimiter at the parse position
+ * and check its boundary. Returns a tri-state:
+ * - `'confirmed'`: closer found in buffer with a valid boundary
+ * - `'rejected'`: closer found but with an invalid boundary (greedy first-match fails)
+ * - `'pending'`: no closer in buffer yet, or the run ends before it
  *
- * The boundary check is self-opaque: a candidate followed by `_` itself is
- * `'rejected'`, so underscore runs (`__init__`) degrade to literal text.
- * While streaming, `'pending'` opens optimistically (the revert machinery
- * corrects later); in forced mode it degrades to text.
+ * The boundary check mirrors `check_close_boundary`: a candidate after
+ * whitespace or before a word char is `'rejected'`, and `_` is self-opaque, so
+ * underscore runs (`__init__`) degrade to literal text. While streaming,
+ * `'pending'` opens optimistically (the revert machinery corrects later); in
+ * forced mode it degrades to text.
  *
  * The delimiter search uses raw `indexOf` and stays amortized-linear without
- * a memo: candidates are occurrences of the searched character itself, so a
+ * a memo: candidates are occurrences of the searched delimiter itself, so a
  * scan ends either at the next candidate (consecutive scans cover disjoint
  * ranges) or at the end of the buffer with no candidates left to rescan it.
  * The run-boundary probe (paragraph breaks, and list structure inside open
@@ -312,25 +319,29 @@ export const close_delimiter = (state: MdzStreamParserState, stack_idx: number):
  */
 export const scan_closer_boundary = (
 	state: MdzStreamParserState,
+	delimiter: string,
 	forced = false
 ): 'confirmed' | 'rejected' | 'pending' => {
-	const search_start = state.pos + 1;
+	const search_start = state.pos + delimiter.length;
 	const buffer = state.buffer;
-	const delim_pos = buffer.indexOf('_', search_start);
+	const delim_pos = buffer.indexOf(delimiter, search_start);
 	if (delim_pos === -1) return 'pending'; // no closer in buffer
 	// check for a run boundary before the delimiter (delimiters are never \n,
 	// so a relevant boundary lies entirely within [search_start, delim_pos))
 	if (has_run_boundary_between(state, search_start, delim_pos, forced)) {
 		return 'pending'; // the run ends first
 	}
-	// check word boundary after the closer (the delimiter itself is self-opaque)
-	const after_pos = delim_pos + 1;
-	if (after_pos < state.buffer.length) {
-		const after = state.buffer.charCodeAt(after_pos);
-		return is_italic_boundary_blocker(after) ? 'rejected' : 'confirmed';
+	// inner boundary: a closer can't follow whitespace
+	if (is_delimiter_inner_blocker(buffer.charCodeAt(delim_pos - 1))) return 'rejected';
+	// outer boundary: the char after the closer
+	const after_pos = delim_pos + delimiter.length;
+	if (after_pos < buffer.length) {
+		return is_delimiter_outer_blocker(buffer.charCodeAt(after_pos), delimiter)
+			? 'rejected'
+			: 'confirmed';
 	}
 	// closer at end of buffer — treat as confirmed, consistent with
-	// check_close_word_boundary which also assumes boundary at buffer end
+	// check_close_boundary which also assumes a boundary at buffer end
 	return 'confirmed';
 };
 
@@ -386,8 +397,8 @@ export const try_code = (state: MdzStreamParserState, forced = false): boolean =
 
 	// hit search limit (open formatting delimiter boundary) — treat backtick as
 	// text. This is the documented backtick-adjacent divergence point: when the
-	// bounding frame is a wrongly-optimistic italic (its failed closer not yet
-	// processed), the one-shot parse rejects that italic and scans unbounded —
+	// bounding frame is a wrongly-optimistic span (its failed closer not yet
+	// processed), the one-shot parse rejects that span and scans unbounded —
 	// see the `MdzStreamParser` TSDoc and the parity suite's expected-divergence
 	// battery
 	if (search_limit < state.buffer.length) {

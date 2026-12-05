@@ -4,46 +4,40 @@
 		"children": [
 			{
 				"type": "Text",
-				"content": "text",
+				"content": "text** ",
 				"start": 0,
-				"end": 4
+				"end": 7
+			},
+			{
+				"type": "Italic",
+				"children": [
+					{
+						"type": "Text",
+						"content": "before",
+						"start": 8,
+						"end": 14
+					}
+				],
+				"start": 7,
+				"end": 15
+			},
+			{
+				"type": "Text",
+				"content": " ",
+				"start": 15,
+				"end": 16
 			},
 			{
 				"type": "Bold",
 				"children": [
 					{
 						"type": "Text",
-						"content": " ",
-						"start": 6,
-						"end": 7
-					},
-					{
-						"type": "Italic",
-						"children": [
-							{
-								"type": "Text",
-								"content": "before",
-								"start": 8,
-								"end": 14
-							}
-						],
-						"start": 7,
-						"end": 15
-					},
-					{
-						"type": "Text",
-						"content": " ",
-						"start": 15,
-						"end": 16
+						"content": "bold",
+						"start": 18,
+						"end": 22
 					}
 				],
-				"start": 4,
-				"end": 18
-			},
-			{
-				"type": "Text",
-				"content": "bold**",
-				"start": 18,
+				"start": 16,
 				"end": 24
 			}
 		],

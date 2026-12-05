@@ -98,7 +98,7 @@ code render through an injection seam (see below).
 mdz is a **markdown dialect and renderer**:
 
 - a deliberately small, unambiguous grammar (no setext headings, no reference
-  links, intraword underscores stay literal, inline link/tag nesting capped so
+  links, intraword delimiters stay literal, inline link/tag nesting capped so
   deeply nested `[`/`<tag>` render literal — a strict untrusted-content bound (both
   parsers agree on pure nesting; on a cap-saturating prefix of _unclosed_ tags
   they diverge, adversarial-only — see `MAX_INLINE_NESTING_DEPTH`); only
@@ -122,7 +122,7 @@ mdz is a **markdown dialect and renderer**:
 | Feature                | Syntax                                                                                                                                                                                                                                                                                                    |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Inline code            | `` `code` ``                                                                                                                                                                                                                                                                                              |
-| Bold / italic / strike | `**bold**`, `_italic_`, `~~strike~~` (single `~` is literal)                                                                                                                                                                                                                                              |
+| Bold / italic / strike | `**bold**`, `_italic_`, `~~strike~~` (single `*`/`~` is literal); one boundary rule for all three — an opener can't follow a word char or precede whitespace, a closer can't follow whitespace or precede a word char, and the first closer candidate decides, so there is no intraword emphasis (`foo**bar**baz` is literal) |
 | Links                  | auto-detected URLs (after a non-word char), `./relative` / `../relative` (after whitespace or a `(` not preceded by an ASCII letter/digit or `]`), `[text](url)`                                                                                                                                          |
 | Headings               | `# Heading` (column 0; gets a slugified `id` for fragment links)                                                                                                                                                                                                                                          |
 | Lists                  | `- item` / `1. item` (column 0 starts; indent nests, blank lines contained, items hold paragraphs/lists/code blocks/blockquotes/tables on their own indented lines; marker-line remainder is inline-only)                                                                                                 |

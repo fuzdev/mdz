@@ -95,7 +95,7 @@
 			</li>
 			<li>
 				<strong>Predictable over permissive</strong> — false negatives over false positives:
-				<code>__init__</code>, intraword underscores, and stray <code>*</code> stay literal.
+				<code>__init__</code>, intraword delimiters, and stray <code>*</code> stay literal.
 			</li>
 			<li>
 				<strong>Structure is the parser's job; presentation is the renderer's</strong> — whitespace

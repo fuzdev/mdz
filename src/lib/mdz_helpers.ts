@@ -512,7 +512,7 @@ export const is_tag_name_char = (char_code: number): boolean =>
 
 /**
  * Check if character is part of a word for word boundary detection.
- * Used to prevent intraword emphasis with the `_` delimiter.
+ * Used to prevent intraword emphasis — see `is_delimiter_outer_blocker`.
  *
  * Only alphanumeric characters (A-Z, a-z, 0-9) are word characters.
  * Formatting delimiters (`*`, `_`, `~`) fall outside all three ranges,
@@ -529,16 +529,29 @@ export const is_word_char = (char_code: number): boolean =>
 	(char_code >= ZERO && char_code <= NINE);
 
 /**
- * Whether a char next to an italic `_` blocks it from opening (the char
- * before) or closing (the char after): a word char, or `_` itself — italic is
- * self-opaque, so runs like `__init__` never pair. The one italic boundary
- * predicate, shared by the lexer, the streaming parser, and the streaming
- * auto-link span resolution.
+ * Whether a char on the **outer** side of an emphasis delimiter blocks it —
+ * the char before an opener, or the char after a closer: a word char, plus
+ * `_` itself for `_`. Italic is self-opaque, so runs like `__init__` never
+ * pair; the doubled delimiters (`**`, `~~`) share the boundary rule but not
+ * the self-opacity. The one outer boundary predicate, shared by the lexer,
+ * the streaming parser, and the streaming auto-link span resolution.
+ *
+ * @param delimiter - the delimiter being opened or closed
+ * @nodocs
+ */
+export const is_delimiter_outer_blocker = (char_code: number, delimiter: string): boolean =>
+	is_word_char(char_code) || (char_code === UNDERSCORE && delimiter === '_');
+
+/**
+ * Whether a char on the **inner** side of an emphasis delimiter blocks it —
+ * the char after an opener, or the char before a closer: whitespace. So
+ * `** x **`, `_ x _`, and `2 ** 3 ** 4` stay literal, and a stray delimiter
+ * can't pair a closer with the next opener across the text between two spans.
  *
  * @nodocs
  */
-export const is_italic_boundary_blocker = (char_code: number): boolean =>
-	is_word_char(char_code) || char_code === UNDERSCORE;
+export const is_delimiter_inner_blocker = (char_code: number): boolean =>
+	char_code === NEWLINE || is_line_whitespace(char_code);
 
 /**
  * Lookup table for valid URI path characters per RFC 3986.

@@ -494,6 +494,14 @@ const nodes = mdz_parse(content);`}
 						</td>
 					</tr>
 					<tr>
+						<td>intraword emphasis</td>
+						<td><code>foo**bar**baz</code> is bold; only <code>_</code> is restricted</td>
+						<td>
+							none — <code>**</code>, <code>_</code>, and <code>~~</code> all need a word boundary
+							outside, so <code>foo**bar**baz</code> stays literal
+						</td>
+					</tr>
+					<tr>
 						<td>doubled delimiters</td>
 						<td><code>__text__</code> bold, <code>~~text~~</code> strike</td>
 						<td>

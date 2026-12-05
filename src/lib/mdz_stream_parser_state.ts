@@ -794,8 +794,8 @@ export const revert_above = (state: MdzStreamParserState, target_idx: number): v
  * Revert one open frame, possibly **mid-stack**, without reverting the frames
  * above it. Two callers:
  *
- * - an open `Italic` whose first closer candidate failed its boundary check
- *   (italic is the only inline with closer-boundary rules) — one-shot parsing
+ * - an open `Bold`, `Italic`, or `Strikethrough` whose first closer candidate
+ *   failed its boundary check — one-shot parsing
  *   greedy-rejects the opener at the first invalid closer, so once a failed
  *   candidate is seen the optimistic open is known wrong, and reverting
  *   immediately keeps chunked output identical to the one-shot parse

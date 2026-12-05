@@ -106,11 +106,35 @@ All inline formatting nests: `**~~_text_~~**` is bold containing strikethrough c
 
 Empty formatting renders as literal text: `****`, `__`, `~~~~`, and two adjacent backticks (empty inline code) all stay literal. If any check fails (no closer, bad boundary, paragraph break), the delimiter renders as literal text — mdz prefers false negatives over false positives.
 
-**Word boundaries:**
+**Delimiter boundaries:**
 
-Bold and strikethrough have no boundary restrictions — their doubled delimiters are unambiguous enough to pair anywhere, so `foo**bar**baz` and `foo~~bar~~baz` format intraword. A single `~` is always literal text (`~/dev/paths` and `~approximations` never open a span); only a paired `~~` delimits, and the first `~~` after the opener closes it.
+Bold, italic, and strikethrough share one rule, checked on both sides of each delimiter:
 
-Italic checks two characters: the character immediately before the opening delimiter, and the character immediately after the closing delimiter. Each must not be a WORD_CHAR and must not be `_` itself. This keeps `snake_case_identifiers` literal while allowing `word _emphasis_ word`.
+- an **opener** must not follow a WORD_CHAR, and must not precede whitespace
+- a **closer** must not follow whitespace, and must not precede a WORD_CHAR
+
+The start and end of the input count as boundaries. Whitespace here is a space, tab, `\r`, or newline. WORD_CHAR is ASCII-only, so any other character — punctuation, CJK, an accented letter — is a boundary: `这是**重要**的` is bold with no spaces around it.
+
+```
+word **bold** word  → Bold
+**Note:** text      → Bold (a closer may precede punctuation or a space)
+foo**bar**baz       → literal (intraword)
+**404**s            → literal (the closer precedes a WORD_CHAR)
+** x **             → literal (whitespace inside the delimiters)
+2 ** 3 ** 4         → literal
+snake_case_name     → literal
+```
+
+The first closing delimiter after an opener is its only candidate. If that candidate fails its checks the opener is literal — the parser does not scan on for a later one. Because whitespace can never sit inside a delimiter, a stray one cannot pair a closer with the next opener and format the text between two spans:
+
+```
+a ** b **c** d → only `c` is bold
+**a**b **c**   → `**a**b` is literal, then Bold
+```
+
+Intraword emphasis is not expressible with delimiters; a registered `<strong>` or `<em>` element covers the rare case that needs it.
+
+A single `*` or `~` is always literal text (`~/dev/paths` and `~approximations` never open a span); only the doubled forms delimit. Runs keep that reading, pairing the first two characters: `***x***` is bold containing `*x`, followed by a literal `*`.
 
 Other formatting delimiters are transparent to these checks (they don't count as word characters), so adjacent and flush-nested formatting works:
 
@@ -179,7 +203,7 @@ After scanning, the reference sheds trailing characters that read as surrounding
 
 Because the steps repeat, `(see ./a.md.)` links `./a.md` with `.)` as text. The trimmed characters render as ordinary text after the link. Formatting delimiters are URI_CHARs and never trim, so `**see ./a**` links `./a**`. If nothing remains after the prefix (`./`, `../`, `https://`), no link forms and the text stays literal: `(./)`, `a ./) b`, `see http://)`.
 
-**Closers inside auto-links:** a `**`, `_`, or `~~` opener pairs with the first occurrence of its delimiter after it (see Inline Formatting). When that occurrence falls inside an auto-link and is a valid closer — always for `**` and `~~`, and for `_` when the character after it isn't a WORD_CHAR or `_` — the link runs past it, so the opener stays literal, and so does every span opened inside it: `**see ./a**b and c**` and `_x **see ./a_ y**` keep their delimiters literal. An intraword `_` fails italic's closer check, which rejects only the italic opener, so spans inside it still form: `_Draft: **read ./my_notes.md first**` is a literal `_` and a bold. The streaming parser resolves these spans the same way when the link ends.
+**Closers inside auto-links:** a `**`, `_`, or `~~` opener pairs with the first occurrence of its delimiter after it (see Inline Formatting). When that occurrence falls inside an auto-link and is a valid closer — the character after it isn't a WORD_CHAR (or `_`, for `_`) — the link runs past it, so the opener stays literal, and so does every span opened inside it: `**see ./a** and c**` and `_x **see ./a_ y**` keep their delimiters literal. An occurrence followed by a WORD_CHAR fails the closer check, which rejects only that opener, so spans inside it still form: `_Draft: **read ./my_notes.md first**` is a literal `_` and a bold. The streaming parser resolves these spans the same way when the link ends.
 
 **Link types and rendering:**
 
