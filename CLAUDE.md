@@ -1,16 +1,16 @@
 # mdz
 
-> a strict markdown dialect built for streaming, web authoring, docs, and untrusted content
+> a small and strict markdown dialect built for streaming, web authoring, docs, and untrusted content
 
-mdz (`@fuzdev/mdz`) is a strict markdown dialect built to stream, aimed at
-devs and AI agents rather than nontechnical end-users. Its two primary
-motivating use cases: authoring content with Svelte components, and
-rendering TSDoc/JSDoc comments on docs websites with domain-specific
-parsing and behavior (like backticked identifiers linkifying to API docs);
-the streaming parser extends the same grammar to LLM output. It provides
-an incremental streaming parser, a synchronous token parser, a Svelte 5
-renderer, and a build-time preprocessor that compiles static mdz content
-to plain Svelte markup.
+mdz (`@fuzdev/mdz`) is a small and strict markdown dialect built to
+stream, aimed at devs and AI agents rather than nontechnical end-users.
+Its two primary motivating use cases: authoring content with Svelte
+components, and rendering TSDoc/JSDoc comments on docs websites with
+domain-specific parsing and behavior (like backticked identifiers
+linkifying to API docs); the streaming parser extends the same grammar to
+LLM output. It provides an incremental streaming parser, a synchronous
+token parser, a Svelte 5 renderer, and a build-time preprocessor that
+compiles static mdz content to plain Svelte markup.
 
 For coding conventions, see Skill(fuz-stack).
 

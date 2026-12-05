@@ -1,6 +1,6 @@
 # mdz Formal Grammar
 
-This document is the normative reference for mdz (strict markdown dialect) syntax, using Rust-inspired grammar notation. It is verified against the parser source (`mdz_lexer.ts`, `mdz_helpers.ts`) and the fixture suite.
+This document is the normative reference for mdz (small and strict markdown dialect) syntax, using Rust-inspired grammar notation. It is verified against the parser source (`mdz_lexer.ts`, `mdz_helpers.ts`) and the fixture suite.
 
 For a guided tour with live examples, see [usage](/docs/usage). For the streaming model, see [streaming](/docs/streaming). The full table of divergences from CommonMark and GFM follows the grammar at the end of this page.
 
