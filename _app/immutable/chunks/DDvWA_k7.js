@@ -2,7 +2,7 @@ import{Ct as e,I as t,P as n,Q as r,St as i,_t as a,at as o,d as s,nt as c,rt as
 				ambiguity resolves within a bounded hold or an explicit, local opcode; constructs that break
 				this (setext headings, reference links, the loose/tight list distinction) are excluded
 				rather than worked around.</li> <li><strong>One syntax per feature</strong> — <code>**bold**</code>, <code>_italic_</code>, <code>~~strike~~</code>, no alternate spellings.</li> <li><strong>Chunking doesn't change the result</strong> — the streamed tree matches the one-shot
-				parse (documented adversarial cases aside), and the parser never re-parses.</li> <li><strong>Predictable over permissive</strong> — false negatives over false positives: <code>__init__</code>, intraword underscores, and stray <code>*</code> stay literal.</li> <li><strong>Structure is the parser's job; presentation is the renderer's</strong> — whitespace
+				parse (documented adversarial cases aside), and the parser never re-parses.</li> <li><strong>Predictable over permissive</strong> — false negatives over false positives: <code>__init__</code>, intraword delimiters, and stray <code>*</code> stay literal.</li> <li><strong>Structure is the parser's job; presentation is the renderer's</strong> — whitespace
 				style, syntax highlighting, and rich components inject at the rendering seam.</li> <li><strong>Nothing renders by default except mdz</strong> — HTML elements and Svelte components
 				must be registered; unregistered tags render as visible placeholders.</li></ul>`,1),S=t(`<!> <!> <p>Svelte, SvelteKit, and <code>@fuzdev/fuz_util</code> are peer dependencies (fuz_util is used
 			only by the build-time preprocessor).</p>`,1),C=t(`<!> <p>Render static content:</p> <!> <!> <p>Parse to a node tree:</p> <!> <p>The <!> docs walk through the full dialect with interactive examples,
@@ -19,8 +19,8 @@ import{Ct as e,I as t,P as n,Q as r,St as i,_t as a,at as o,d as s,nt as c,rt as
 			opcode design.</p>`,1),E=t(`<!> <p>By default, inline <code>\`code\`</code> renders as plain <code>&lt;code&gt;</code> and fenced
 			code blocks render as plain <code>&lt;pre&gt;&lt;code&gt;</code>. Inject richer renderers via <!> — the prop contracts match fuz_ui's <a href="https://ui.fuz.dev/docs/api/DocsLink.svelte#DocsLink"><code>DocsLink</code></a> (auto-linked API identifiers) and fuz_code's <a href="https://code.fuz.dev/docs/api/Code.svelte#Code"><code>Code</code></a> (syntax
 			highlighting):</p> <!>`,1),D=t(`<!> <p><!> compiles static <code>&lt;Mdz content="…"&gt;</code> usages to pre-rendered markup at build time, eliminating
-			runtime parsing for known-static content — see the <!> docs for setup and options.</p>`,1),O=t(`<section><!> <p>mdz is a strict markdown dialect built for streaming, web authoring, docs, and untrusted
-			content. The same grammar serves multiple use cases:</p> <ul><li>streaming output from LLMs and other live sources</li> <li>authoring with Svelte components, with an optional build-time preprocessor that compiles
+			runtime parsing for known-static content — see the <!> docs for setup and options.</p>`,1),O=t(`<section><!> <p>mdz is a small and strict markdown dialect built for streaming, web authoring, docs, and
+			untrusted content. The same grammar serves multiple use cases:</p> <ul><li>streaming output from LLMs and other live sources</li> <li>authoring with Svelte components, with an optional build-time preprocessor that compiles
 				static usage to plain Svelte markup</li> <li>rendering TSDoc/JSDoc comments on docs websites with domain-specific behavior like
 				backticked identifiers linkifying to API docs</li> <li>dynamic content from untrusted users, with granular control over enabled behaviors</li></ul> <p>mdz's predictable grammar means streaming never re-parses: LLM output renders incrementally,
 			and the infrequent corrections -- like an unclosed <code>**</code> or a link resolving late --
