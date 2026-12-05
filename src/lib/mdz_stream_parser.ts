@@ -61,7 +61,8 @@ import {
 	mdz_match_blockquote_prefix,
 	mdz_blockquote_line_has_content,
 	mdz_blockquote_strip_width,
-	mdz_remap_segments
+	mdz_remap_segments,
+	mdz_remap_segments_end
 } from './mdz_helpers.ts';
 import {
 	type MdzStreamParserState,
@@ -317,6 +318,19 @@ const feed_blockquote_inner = (state: MdzStreamParserState, chunk: string): void
 };
 
 /**
+ * Remap an inner-document `[start, end)` range to source offsets, the end
+ * end-exclusive (`mdz_remap_segments_end`) — an empty range stays empty.
+ */
+const remap_range = (
+	segments: Array<{ inner_start: number; source_start: number }>,
+	op: { start: number; end: number }
+): void => {
+	const inner_start = op.start;
+	op.start = mdz_remap_segments(segments, inner_start);
+	op.end = op.end === inner_start ? op.start : mdz_remap_segments_end(segments, op.end);
+};
+
+/**
  * Drain the inner document's opcodes into the outer stream, remapping
  * positions from inner-document offsets to source offsets. Ids pass through
  * unmapped (the counter is shared). `append_text` always gains an explicit
@@ -336,17 +350,16 @@ const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 				op.start = mdz_remap_segments(segments, op.start);
 				break;
 			case 'close':
-				op.end = mdz_remap_segments(segments, op.end);
+				op.end = mdz_remap_segments_end(segments, op.end);
 				break;
 			case 'text':
 				text_inner_ends.set(op.id, op.end);
-				op.start = mdz_remap_segments(segments, op.start);
-				op.end = mdz_remap_segments(segments, op.end);
+				remap_range(segments, op);
 				break;
 			case 'append_text': {
 				const inner_end = op.end ?? text_inner_ends.get(op.id)! + op.content.length;
 				text_inner_ends.set(op.id, inner_end);
-				op.end = mdz_remap_segments(segments, inner_end);
+				op.end = mdz_remap_segments_end(segments, inner_end);
 				break;
 			}
 			case 'trim_text': {
@@ -355,12 +368,8 @@ const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 				break;
 			}
 			case 'void':
-				op.start = mdz_remap_segments(segments, op.start);
-				op.end = mdz_remap_segments(segments, op.end);
-				break;
 			case 'wrap':
-				op.start = mdz_remap_segments(segments, op.start);
-				op.end = mdz_remap_segments(segments, op.end);
+				remap_range(segments, op);
 				break;
 		}
 		emit(state, op);

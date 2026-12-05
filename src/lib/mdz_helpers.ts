@@ -321,6 +321,20 @@ export const mdz_remap_segments = (
 	return seg.source_start + (p - seg.inner_start);
 };
 
+/**
+ * `mdz_remap_segments` for an end-exclusive position. An end on a segment
+ * boundary belongs to the line it closes, not the next: mapping it forward
+ * would land past the next line's prefix, so a paragraph closing before a
+ * quote line would end on that line's `>`. Mapping the last included char
+ * and stepping past it keeps the end on the closing line.
+ *
+ * @nodocs
+ */
+export const mdz_remap_segments_end = (
+	segments: Array<{ inner_start: number; source_start: number }>,
+	p: number
+): number => (p > 0 ? mdz_remap_segments(segments, p - 1) + 1 : mdz_remap_segments(segments, p));
+
 // -- Table helpers --
 
 /** Trim line-whitespace from both ends of a `[start, end)` span. */

@@ -54,6 +54,7 @@ import {
 	mdz_blockquote_line_has_content,
 	mdz_blockquote_strip_width,
 	mdz_remap_segments,
+	mdz_remap_segments_end,
 	mdz_split_table_row,
 	mdz_parse_table_delimiter,
 	PIPE,
@@ -738,8 +739,11 @@ export class MdzLexer {
 		this.#tokens.push({ type: 'blockquote_open', start: first, end: first });
 		const inner_tokens = new MdzLexer(parts.join('')).tokenize();
 		for (const token of inner_tokens) {
-			token.start = mdz_remap_segments(segments, token.start);
-			token.end = mdz_remap_segments(segments, token.end);
+			// an empty token stays empty — its end follows its start forward
+			const inner_start = token.start;
+			token.start = mdz_remap_segments(segments, inner_start);
+			token.end =
+				token.end === inner_start ? token.start : mdz_remap_segments_end(segments, token.end);
 			this.#tokens.push(token);
 		}
 		this.#tokens.push({ type: 'blockquote_close', start: last_line_end, end: last_line_end });
