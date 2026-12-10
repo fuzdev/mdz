@@ -1,6 +1,6 @@
 # mdz
 
-> a small and strict markdown dialect built for streaming, web authoring, docs, and untrusted content
+> small and strict markdown dialect built for streaming, web authoring, docs, and untrusted content
 
 mdz (`@fuzdev/mdz`) is a small and strict markdown dialect built to
 stream, aimed at devs and AI agents rather than nontechnical end-users.
