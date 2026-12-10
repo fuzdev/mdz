@@ -1,5 +1,14 @@
 # @fuzdev/mdz
 
+## 0.14.0
+
+### Minor Changes
+
+- Update dependencies (BREAKING CHANGES) ([8cf7ca8](https://github.com/fuzdev/mdz/commit/8cf7ca8))
+  
+  Breaking dependency changes:
+  - @fuzdev/fuz_util: 0.83.0 → 0.87.0 (minor)
+
 ## 0.13.0
 
 ### Minor Changes
