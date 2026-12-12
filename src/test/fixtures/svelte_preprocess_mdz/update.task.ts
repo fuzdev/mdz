@@ -1,5 +1,5 @@
 import type { Task } from '@fuzdev/gro';
-import { join } from 'node:path';
+import { fs } from '@fuzdev/gro/fs.ts';
 import { preprocess } from 'svelte/compiler';
 
 import { svelte_preprocess_mdz } from '#lib/svelte_preprocess_mdz.ts';
@@ -11,7 +11,7 @@ export const task: Task = {
 	run: async ({ log }) => {
 		await run_update_task(
 			{
-				fixtures_dir: join(import.meta.dirname),
+				fixtures_dir: await fs.open_dir(import.meta.dirname),
 				input_extension: '.svelte',
 				process: async (input, name) => {
 					const result = await preprocess(input, [svelte_preprocess_mdz(DEFAULT_TEST_OPTIONS)], {

@@ -345,7 +345,7 @@ Fixture-based tests drive both the parser and the preprocessor:
 **Never manually edit `expected.json`** — change the input and regenerate:
 
 ```bash
-gro task src/test/fixtures/mdz/update.task.ts                    # parser fixtures
+gro task --allow-write=src/test/fixtures/mdz src/test/fixtures/mdz/update.task.ts  # parser fixtures
 gro task src/test/fixtures/svelte_preprocess_mdz/update.task.ts  # preprocessor fixtures
 ```
 

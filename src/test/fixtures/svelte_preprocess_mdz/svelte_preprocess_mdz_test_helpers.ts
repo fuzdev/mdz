@@ -1,3 +1,4 @@
+import { fs } from '@fuzdev/gro/fs.ts';
 import { preprocess } from 'svelte/compiler';
 
 import {
@@ -33,7 +34,7 @@ export interface PreprocessMdzFixture {
 /** Load all fixtures from the svelte_preprocess_mdz fixtures directory. */
 export const load_fixtures = async (): Promise<Array<PreprocessMdzFixture>> =>
 	load_fixtures_generic<{ code: string }>({
-		fixtures_dir: import.meta.dirname,
+		fixtures_dir: await fs.open_dir(import.meta.dirname),
 		input_extension: '.svelte'
 	});
 

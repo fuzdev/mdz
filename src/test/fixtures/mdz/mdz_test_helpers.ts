@@ -1,6 +1,8 @@
 import type { MdzNode } from '#lib/mdz.ts';
 import { MdzStreamParser } from '#lib/mdz_stream_parser.ts';
 import { mdz_opcodes_to_nodes } from '#lib/mdz_opcodes_to_nodes.ts';
+import { fs } from '@fuzdev/gro/fs.ts';
+
 import { load_fixtures_generic } from '../../test_helpers.ts';
 
 /**
@@ -105,7 +107,7 @@ export const validate_positions = (
  */
 export const load_fixtures = async (): Promise<Array<MdzFixture>> => {
 	return load_fixtures_generic<Array<MdzNode>>({
-		fixtures_dir: import.meta.dirname,
+		fixtures_dir: await fs.open_dir(import.meta.dirname),
 		input_extension: '.mdz'
 	});
 };

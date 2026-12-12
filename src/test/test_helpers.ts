@@ -3,8 +3,7 @@
  * update task patterns.
  */
 
-import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import type { FsDir, FsReadDir } from '@fuzdev/gro/fs.ts';
 
 //
 // Generic Fixture Loading and Update Task Patterns
@@ -24,7 +23,7 @@ export interface GenericFixture<T> {
  */
 export interface FixtureLoaderConfig<T> {
 	/** Directory containing fixture subdirectories */
-	fixtures_dir: string;
+	fixtures_dir: FsReadDir;
 	/** Input file extension (e.g., '.mdz', '.ts', '.svelte') */
 	input_extension: string;
 	/**
@@ -44,7 +43,7 @@ export interface FixtureLoaderConfig<T> {
  * @example
  * ```ts
  * const fixtures = await load_fixtures_generic<Array<MdzNode>>({
- *   fixtures_dir: import.meta.dirname,
+ *   fixtures_dir: await fs.open_dir(import.meta.dirname),
  *   input_extension: '.mdz',
  * });
  * ```
@@ -53,17 +52,12 @@ export const load_fixtures_generic = async <T>(
 	config: FixtureLoaderConfig<T>
 ): Promise<Array<GenericFixture<T>>> => {
 	const { fixtures_dir, input_extension, transform_expected } = config;
-	const entries = await readdir(fixtures_dir, { withFileTypes: true });
-	const fixture_names = entries
-		.filter((dirent) => dirent.isDirectory())
-		.map((dirent) => dirent.name)
-		.sort();
+	const fixture_names = await list_fixture_names(fixtures_dir);
 
 	return await Promise.all(
 		fixture_names.map(async (name) => {
-			const fixture_dir = join(fixtures_dir, name);
-			const input = await readFile(join(fixture_dir, `input${input_extension}`), 'utf-8');
-			const expected_text = await readFile(join(fixture_dir, 'expected.json'), 'utf-8');
+			const input = await fixtures_dir.read_text(`${name}/input${input_extension}`);
+			const expected_text = await fixtures_dir.read_text(`${name}/expected.json`);
 			const expected_json = JSON.parse(expected_text);
 			const expected = transform_expected ? transform_expected(expected_json) : expected_json;
 			return { name, input, expected };
@@ -71,12 +65,24 @@ export const load_fixtures_generic = async <T>(
 	);
 };
 
+// the fixture subdirectories' names, sorted
+const list_fixture_names = async (fixtures_dir: FsReadDir): Promise<Array<string>> => {
+	const names: Array<string> = [];
+	for await (const entry of fixtures_dir.list()) {
+		if (entry.kind === 'directory') names.push(entry.name);
+	}
+	return names.sort();
+};
+
 /**
  * Configuration for the generic update task.
  */
 export interface UpdateTaskConfig<TInput, TOutput> {
-	/** Directory containing fixture subdirectories */
-	fixtures_dir: string;
+	/**
+	 * Directory containing fixture subdirectories, opened by path so on gro's binary
+	 * it's the directory `--allow-write` grants
+	 */
+	fixtures_dir: FsDir;
 	/** Input file extension */
 	input_extension: string;
 	/**
@@ -105,7 +111,7 @@ export interface UpdateTaskConfig<TInput, TOutput> {
  *   summary: 'generate expected.json files',
  *   run: async ({log}) => {
  *     await run_update_task({
- *       fixtures_dir: join(import.meta.dirname),
+ *       fixtures_dir: await fs.open_dir(import.meta.dirname),
  *       input_extension: '.mdz',
  *       process: (input) => mdz_parse(input),
  *     }, log);
@@ -119,10 +125,7 @@ export const run_update_task = async <TInput = string, TOutput = any>(
 ): Promise<{ generated_count: number; skipped_count: number }> => {
 	const { fixtures_dir, input_extension, process, json_replacer } = config;
 
-	const fixture_names = (await readdir(fixtures_dir, { withFileTypes: true }))
-		.filter((dirent) => dirent.isDirectory())
-		.map((dirent) => dirent.name)
-		.sort();
+	const fixture_names = await list_fixture_names(fixtures_dir);
 
 	log.info(`found ${fixture_names.length} fixtures`);
 
@@ -131,27 +134,20 @@ export const run_update_task = async <TInput = string, TOutput = any>(
 
 	await Promise.all(
 		fixture_names.map(async (name) => {
-			const fixture_dir = join(fixtures_dir, name);
-			const input_path = join(fixture_dir, `input${input_extension}`);
-			const expected_path = join(fixture_dir, 'expected.json');
+			const expected_path = `${name}/expected.json`;
 
-			const input = (await readFile(input_path, 'utf-8')) as TInput;
+			const input = (await fixtures_dir.read_text(`${name}/input${input_extension}`)) as TInput;
 			const result = await process(input, name);
 			const output = JSON.stringify(result, json_replacer, '\t') + '\n';
 
-			let existing: string | null = null;
-			try {
-				existing = await readFile(expected_path, 'utf-8');
-			} catch (_error) {
-				// File doesn't exist yet, proceed with write
-			}
+			const existing = await fixtures_dir.read_text_if_exists(expected_path);
 
 			if (existing === output) {
 				skipped_count++;
 				log.info(`skipped ${name}/expected.json`);
 			} else {
 				generated_count++;
-				await writeFile(expected_path, output);
+				await fixtures_dir.write(expected_path, output);
 				log.info(`generated ${name}/expected.json`);
 			}
 		})
