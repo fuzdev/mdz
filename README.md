@@ -33,6 +33,9 @@ for the designs and intros. mdz is the result of 5+ years of prototyping ideas.
 > ⚠️ This project is pre-stable: breaking changes are expected.
 > Feedback is welcome!
 
+mdz is part of the [Fuz stack](https://www.fuz.dev/stack)
+([intro post](https://www.fuz.dev/blog/1-fuz-is-a-free-software-stack-for-human-agency), [@fuzdev](https://github.com/fuzdev)).
+
 ## Contributing
 
 [fuz.dev/contributing](https://www.fuz.dev/contributing)
