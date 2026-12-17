@@ -19,14 +19,14 @@
 		background-clip: text;
 		background-image: repeating-linear-gradient(
 			90deg,
-			var(--palette_c_50) 0 1.5ch,
-			var(--palette_i_50) 2ch 3.5ch,
-			var(--palette_g_50) 4ch 5.5ch,
-			var(--palette_a_50) 6ch 7.5ch,
-			var(--palette_b_50) 8ch 9.5ch,
-			var(--palette_d_50) 10ch 11.5ch,
-			var(--palette_j_50) 12ch 13.5ch,
-			var(--palette_c_50) 14ch
+			var(--palette_c_60) 0 1.5ch,
+			var(--palette_i_60) 2ch 3.5ch,
+			var(--palette_g_60) 4ch 5.5ch,
+			var(--palette_a_60) 6ch 7.5ch,
+			var(--palette_b_60) 8ch 9.5ch,
+			var(--palette_d_60) 10ch 11.5ch,
+			var(--palette_j_60) 12ch 13.5ch,
+			var(--palette_c_60) 14ch
 		);
 	}
 </style>

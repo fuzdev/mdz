@@ -236,7 +236,7 @@ const y = 1336;
 			</label>
 			<div class="panel shade_05 mb_lg p_md" style:min-height="300px">
 				{#if stream_pos === 0}
-					<p class="color_d_50">
+					<p class="color_d_60">
 						(press
 						<button
 							type="button"

@@ -326,10 +326,10 @@ tree instead of per node. -->
 )}
 	{@const formatted = mdz_format_unregistered_attributes(attributes)}
 	{#if children.length > 0}
-		<code class="color_c_50">&lt;{name}{formatted}&gt;</code>{@render render_children(
+		<code class="negative_60">&lt;{name}{formatted}&gt;</code>{@render render_children(
 			children
-		)}<code class="color_c_50">&lt;/{name}&gt;</code>
+		)}<code class="negative_60">&lt;/{name}&gt;</code>
 	{:else}
-		<code class="color_c_50">&lt;{name}{formatted} /&gt;</code>
+		<code class="negative_60">&lt;{name}{formatted} /&gt;</code>
 	{/if}
 {/snippet}
