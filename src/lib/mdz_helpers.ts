@@ -574,7 +574,7 @@ export const is_valid_path_char = (char_code: number): boolean =>
 // end or interrupt a text run.
 
 /**
- * Always ends a text run: `` ` `` `*` `_` `~` `[` `]` `<`.
+ * Always ends a text run: a backtick, or one of `*` `_` `~` `[` `]` `<`.
  *
  * @nodocs
  */
