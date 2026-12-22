@@ -380,7 +380,8 @@ const y = 1336;
 				— for trusted content, since a component that spreads rest props onto an element then
 				forwards attributes like <code>style</code> and <code>href</code>. A component that throws
 				while rendering, say on an unexpected prop value, falls back to its literal placeholder
-				instead of breaking the rest of the content.
+				instead of breaking the rest of the content. On the server this needs the
+				<code>transformError</code> option of Svelte's <code>render</code>.
 			</p>
 			<p>
 				Unregistered components render as <Mdz content="<ComponentName />" inline /> placeholders.

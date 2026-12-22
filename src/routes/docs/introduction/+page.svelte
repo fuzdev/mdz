@@ -140,7 +140,8 @@ const nodes = mdz_parse('# Heading\\n\\nSome **bold** text.');`}
 		<TomeSectionHeader text="Styling" />
 		<p>
 			mdz renders plain semantic HTML — headings, tables, lists, blockquotes, code — and adds no
-			classes of its own, so style it with whatever CSS you already use.
+			classes of its own except on the placeholder of an unregistered tag, so style it with whatever
+			CSS you already use.
 		</p>
 		<p>
 			One integration caveat with <code>@fuzdev/fuz_css</code>: its Vite plugin tree-shakes base
@@ -157,10 +158,10 @@ const nodes = mdz_parse('# Heading\\n\\nSome **bold** text.');`}
 		<TomeSectionHeader text="Streaming" />
 		<p>
 			Feed chunks to <DeclarationLink name="MdzStreamParser" /> as they arrive (e.g. from an LLM)
-			and render the emitted opcodes with <DeclarationLink name="MdzStream" /> — the final tree is
-			identical to what <DeclarationLink name="mdz_parse" /> produces for the same input, regardless
-			of chunking. See the <TomeLink slug="streaming" /> docs for the live demo, usage, and the
-			opcode design.
+			and render the emitted opcodes with <DeclarationLink name="MdzStream" /> — the final tree
+			matches what <DeclarationLink name="mdz_parse" /> produces for the same input, however it was
+			chunked, apart from the edge cases in the streaming docs. See the
+			<TomeLink slug="streaming" /> docs for the live demo, usage, and the opcode design.
 		</p>
 	</TomeSection>
 

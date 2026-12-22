@@ -1,55 +1,25 @@
 /**
- * Bridge between TSDoc format and mdz for rendering.
- *
- * This module converts raw TSDoc syntax (from the analysis library) to mdz format
- * (Fuz's documentation rendering dialect). It lives here in `@fuzdev/mdz`, not the
- * `svelte-docinfo` analysis library, to keep that library format-agnostic.
+ * Converts TSDoc syntax to mdz, for rendering doc comments.
  *
  * @module
  */
 
 import { mdz_is_url } from './mdz_helpers.ts';
 
-/** Format a reference as mdz: URLs pass through, identifiers get backticks. */
+/** Formats a reference as mdz: a URL as it is, and anything else as a code span. */
 const format_reference = (ref: string): string => (mdz_is_url(ref) ? ref : `\`${ref}\``);
 
 /**
- * Convert raw TSDoc `@see` content to mdz format for rendering.
+ * Converts the raw content of a TSDoc `@see` tag to mdz:
  *
- * Handles TSDoc link syntax:
- * - `{@link url|text}` → `[text](url)` (markdown link, TSDoc canonical form)
- * - `{@link url text}` → `[text](url)` (TS-lenient space-separated form)
- * - `{@link https://...}` → `https://...` (bare URL, auto-linked by mdz)
- * - `{@link identifier}` → the identifier as a code span
- * - Bare URLs → returned as-is
- * - Bare markdown links (`[text](url)` ...) → returned as-is
- * - Content that opens with a backtick (a code span, then description text) → returned as-is
- * - Bare identifiers → wrapped in backticks
- * - `identifier description text` → the first token wrapped in backticks, the rest as written
+ * - `{@link url|text}` and `{@link url text}` become `[text](url)`
+ * - `{@link url}` becomes the bare URL, which mdz links
+ * - `{@link identifier}` becomes `` `identifier` ``, and `{@see …}` works like `{@link …}`
+ * - a bare URL stays, along with any text after it
+ * - `[text](url)` or a code span at the start stays, along with any text after it
+ * - anything else gets its first word wrapped in backticks, with the text after it kept
  *
- * @param content - raw `@see` tag content in TSDoc format
- * @returns mdz-formatted string ready for `Mdz` component
- *
- * @example
- * ```ts
- * mdz_from_tsdoc('{@link https://fuz.dev|API Docs}')
- * // → '[API Docs](https://fuz.dev)'
- *
- * mdz_from_tsdoc('{@link SomeType}')
- * // → '`SomeType`'
- *
- * mdz_from_tsdoc('https://fuz.dev')
- * // → 'https://fuz.dev'
- *
- * mdz_from_tsdoc('[svelte-docinfo](https://github.com/fuzdev/svelte-docinfo) for the analysis library')
- * // → '[svelte-docinfo](https://github.com/fuzdev/svelte-docinfo) for the analysis library'
- *
- * mdz_from_tsdoc('tome.ts for the documentation system')
- * // → '`tome.ts` for the documentation system'
- *
- * mdz_from_tsdoc('`tome.ts` for the `Tome` type')
- * // → '`tome.ts` for the `Tome` type'
- * ```
+ * A `{@link …}` converts only when it's the whole content, not inside other text.
  */
 export const mdz_from_tsdoc = (content: string): string => {
 	const trimmed = content.trim();
@@ -96,7 +66,7 @@ export const mdz_from_tsdoc = (content: string): string => {
 		return trimmed;
 	}
 
-	// Split at first whitespace: first token is the reference, rest is description
+	// Split at the first space: first token is the reference, rest is description
 	const space_index = trimmed.indexOf(' ');
 	if (space_index === -1) {
 		return format_reference(trimmed);

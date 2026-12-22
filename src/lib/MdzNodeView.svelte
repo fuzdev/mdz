@@ -1,3 +1,9 @@
+<!--
+@component
+Renders one `MdzNode` as `node`, or a list of them as `nodes`, with no wrapper element. Use
+it to place parsed nodes in your own markup, and `Mdz` otherwise.
+-->
+
 <script lang="ts">
 	import { DEV } from 'esm-env';
 	import { resolve } from '$app/paths';
@@ -26,11 +32,9 @@
 		source_offsets = false
 	}: {
 		/**
-		 * Puts each node's source offsets on the elements rendered for it, as
-		 * `data-mdz-start` and `data-mdz-end` — see `Mdz`'s `source_offsets` for
-		 * the contract. A prop rather than a context because offsets index one
-		 * source string, so a nested `Mdz` (inside a registered component, say)
-		 * must not inherit the switch.
+		 * Puts each node's source offsets on the element rendered for it (see `Mdz`). A prop
+		 * rather than a context because offsets index one source string, so a nested `Mdz`,
+		 * inside a registered component say, must not inherit the switch.
 		 *
 		 * @default false
 		 */
@@ -103,7 +107,8 @@ tree instead of per node. -->
 			{@const config = mdz_component_config(entry)}
 			{@const props = mdz_filter_component_attributes(node.name, node.attributes, config.props)}
 			<!-- a per-node boundary: a component that throws (say on an unexpected prop
-			value) degrades to its literal placeholder instead of taking down the tree -->
+			value) shows its literal placeholder instead of taking down the tree. On the
+			server that needs `render`'s `transformError`, or the error propagates -->
 			<svelte:boundary onerror={on_component_error}>
 				<config.component {...props}>
 					{#if node.children.length > 0}
@@ -229,10 +234,7 @@ tree instead of per node. -->
 			{@render render_children(node.children)}
 		</blockquote>
 	{:else if node.type === 'Table'}
-		<!-- by grammar the header row is always first (and the only one) — read
-		it by index and skip it per-row in the body, rather than filtering
-		twice (matches the streaming view, where a filter would go O(n²)
-		across a streamed table) -->
+		<!-- by grammar the header row is always first, and the only one -->
 		{@const header_row = node.children[0]?.header ? node.children[0] : undefined}
 		<table
 			data-mdz-start={source_offsets ? node.start : undefined}

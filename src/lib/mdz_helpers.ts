@@ -1,8 +1,6 @@
 /**
- * Shared constants and pure helper functions for mdz parsers.
- *
- * Used by both the synchronous parser (`mdz_lexer.ts` + `mdz_token_parser.ts`)
- * and the streaming parser (`mdz_stream_parser.ts`).
+ * Constants and helpers shared by the synchronous parser, the streaming parser, and the
+ * renderers. A rule they must agree on is written once, here.
  *
  * @module
  */
@@ -20,7 +18,7 @@ import type {
 } from './mdz.ts';
 import type { MdzComponentConfig, MdzComponentProps } from './mdz_contexts.ts';
 
-// Character codes for performance
+// Character codes
 /** @nodocs */
 export const BACKTICK = 96; // `
 /** @nodocs */
@@ -113,18 +111,17 @@ export const MAX_LIST_NUMBER_DIGITS = 9; // Ordered list markers cap at 9 digits
 /** @nodocs */
 export const MAX_HEADING_LEVEL = 6; // Headings support levels 1-6
 /**
- * Cap on inline link/tag nesting depth. Reached at this many open
- * `Link`/`Element`/`Component` containers, a further `[` or `<tag>` opener
- * renders as literal text in both parsers rather than opening — a strict
- * untrusted-content dialect's bound on pathological nesting (CommonMark
- * permits such a limit). It bounds both the sync lexer's recursion depth (no
- * stack overflow) and, with the failure memo, its revert re-scan work (linear
- * instead of quadratic) on adversarial nested `[`/`<`. Deliberately far above
- * any real content (inline nesting rarely exceeds a handful); only pathological
- * input reaches it. Mirrored in the streaming parser so the two agree on where
- * the cap bites. Delimiters (`**`/`_`/`~~`/`` ` ``) are uncounted: first-closer-wins
- * keeps them from nesting deeply on their own, and mixed delimiter/link chains
- * only deep-nest through the links, which this bounds.
+ * How many links and tags can nest. With this many `Link`, `Element`, and `Component`
+ * containers open, a further `[` or `<tag>` is literal text in both parsers. The value is set
+ * far above real content.
+ *
+ * The cap bounds the sync lexer's recursion into links and tags, so nesting them can't overflow the
+ * stack, and with the lexer's failure memos it keeps that nesting linear in the input. Delimiters
+ * like `**` aren't counted: the first closer wins, so one kind can't nest in itself.
+ *
+ * The parsers can disagree after this many unclosed tags. The streaming parser still counts
+ * them as open, so a later tag is literal text there. The lexer rejects a tag with no closer up
+ * front, so it opens the later one.
  *
  * @nodocs
  */
@@ -139,12 +136,8 @@ export const H_LOWER = 104; // h
 export const H_UPPER = 72; // H
 
 /**
- * Whether a char code is whitespace within a line — space, tab, or `\r` —
- * everything but the newline itself. A line consisting only of these counts
- * as blank (paragraph breaks), and trailing runs of them are tolerated but
- * never significant (HR and fence lines). `\r` is included so CRLF input
- * gets blank-line and end-of-line behavior for free; mdz does no other CRLF
- * handling.
+ * Whether a char code is a space, a tab, or `\r`. A line of only these is blank. Including `\r`
+ * is all the CRLF handling mdz has: elsewhere the `\r` stays in the text.
  *
  * @nodocs
  */
@@ -152,16 +145,9 @@ export const is_line_whitespace = (char_code: number): boolean =>
 	char_code === SPACE || char_code === TAB || char_code === CARRIAGE_RETURN;
 
 /**
- * Whether `text` contains any non-whitespace character — the
- * whitespace-only-paragraph drop shared by both parsers. Hot path in the
- * streaming parser (called from `emit` on every text emission); the char
- * loop avoids the regex allocation `/\S/.test()` incurs per call.
- *
- * Deliberately ASCII-only (space, tab, LF, CR, FF, VT), matching the
- * grammar's blank-line definition: a line of Unicode-only whitespace
- * (U+00A0 NBSP, U+3000, etc.) is content, not blank — CommonMark agrees.
- * `/\S/` and `String.prototype.trim()` would recognize Unicode whitespace
- * and silently drop such paragraphs.
+ * Whether `text` has a character that isn't ASCII whitespace. The parsers drop a paragraph that
+ * has none. Unicode whitespace like a no-break space is content, which `/\S/` and `trim()`
+ * would get wrong.
  *
  * @nodocs
  */
@@ -175,9 +161,8 @@ export const has_non_whitespace = (text: string): boolean => {
 };
 
 /**
- * A matched blockquote prefix: a run of `>` markers — tight (`>>`) or
- * separated by single spaces (`> >`), interchangeably — terminated by exactly
- * one space or the end of the line. Depth is the count of `>`.
+ * A matched blockquote prefix: a run of `>` markers, tight (`>>`) or separated by single spaces
+ * (`> >`), ended by one space or by the end of the line.
  *
  * @nodocs
  */
@@ -185,25 +170,22 @@ export interface MdzBlockquotePrefix {
 	/** Count of `>` markers. */
 	depth: number;
 	/**
-	 * Index just past the prefix: after the terminating space, or at the
-	 * line-end whitespace/newline for a bare (empty) prefix line.
+	 * Index just past the prefix: after its ending space, or after the last `>` when there is
+	 * none.
 	 */
 	content_start: number;
 }
 
 /**
- * Match a blockquote prefix at `i` (the position of a `>`). Shared by both
- * parsers — the sync lexer calls with `forced` true (its text is complete);
- * the streaming parser gets `'pending'` when the buffer ends before the
- * prefix can resolve.
+ * Matches a blockquote prefix at `i`, the position of a `>`, or returns `null` when the line
+ * has no valid one.
  *
- * Returns null when the line has no valid prefix: a `>` followed directly by
- * content (`>a`), a tab instead of the marker space (`>\ta`), or a tight run
- * with trailing content (`>>x`). The backtrack pin: a `>` not followed by
- * space, end-of-line, or a continuing run is content, and the separator space
- * before it re-serves as the terminator — `> >x` is a depth-1 prefix with
- * content `>x`. A `>` followed by only whitespace to the line end is a valid
- * bare prefix (trailing whitespace tolerated, never significant).
+ * A `>` followed by anything but another marker, a space, or the line's end (after any trailing
+ * whitespace) is content, so `>a`, `>>x`, and a `>` before a tab and text have no prefix. The
+ * space before such a `>` ends the prefix instead: `> >x` has depth 1 and content `>x`.
+ *
+ * @param forced - whether `text` is complete. When `false`, a match that more input could
+ *   change returns `'pending'`
  *
  * @nodocs
  */
@@ -263,10 +245,8 @@ export const mdz_match_blockquote_prefix = (
 };
 
 /**
- * Whether the line at a quote prefix's `content_start` has non-whitespace
- * content before its end — the no-empty-start probe for quote opens
- * (contentless prefix lines never start a quote). `'pending'` when the buffer
- * ends inside the trailing whitespace run while streaming.
+ * Whether a quote line has anything but line whitespace after its prefix. A line without can't
+ * start a quote. Returns `'pending'` when `text` ends first and `forced` is `false`.
  *
  * @nodocs
  */
@@ -284,9 +264,9 @@ export const mdz_blockquote_line_has_content = (
 };
 
 /**
- * The one-level strip width for a quote line: the first `>` plus its single
- * following space when present. Stripping one level leaves any deeper prefix
- * in the content for the nested document to parse — `>> a` strips to `> a`.
+ * The width of one quote level at `i`, the position of a `>`: the marker and the space after
+ * it, if any. A deeper prefix stays for the nested document to parse, so `>> a` strips to
+ * `> a`.
  *
  * @nodocs
  */
@@ -294,12 +274,10 @@ export const mdz_blockquote_strip_width = (text: string, i: number): number =>
 	i + 1 < text.length && text.charCodeAt(i + 1) === SPACE ? 2 : 1;
 
 /**
- * Map a position in a blockquote's stripped inner document back to its
- * source offset. Each segment covers one quote line's content plus its
- * terminating newline — contiguous in both coordinate spaces, so the map is
- * affine per segment. A binary search for the rightmost segment at or before
- * `p` always lands correctly, including the end-exclusive position past the
- * final line.
+ * Maps a position in a blockquote's stripped inner document to its source offset.
+ *
+ * @param segments - one for each quote line, in order. Each covers the line's content and its
+ *   newline, which are contiguous in both documents
  *
  * @nodocs
  */
@@ -322,11 +300,9 @@ export const mdz_remap_segments = (
 };
 
 /**
- * `mdz_remap_segments` for an end-exclusive position. An end on a segment
- * boundary belongs to the line it closes, not the next: mapping it forward
- * would land past the next line's prefix, so a paragraph closing before a
- * quote line would end on that line's `>`. Mapping the last included char
- * and stepping past it keeps the end on the closing line.
+ * `mdz_remap_segments` for an exclusive end. An end on a segment boundary belongs to the line
+ * it closes, and mapping it directly would put it past the next line's prefix. So this maps the
+ * last included char and steps past it.
  *
  * @nodocs
  */
@@ -337,7 +313,7 @@ export const mdz_remap_segments_end = (
 
 // -- Table helpers --
 
-/** Trim line-whitespace from both ends of a `[start, end)` span. */
+/** Trims line whitespace from both ends of a `[start, end)` span. */
 const trim_table_cell = (
 	text: string,
 	start: number,
@@ -351,19 +327,12 @@ const trim_table_cell = (
 };
 
 /**
- * Split a table row line `[line_start, line_end)` into its cell-content spans.
+ * Splits the line `[line_start, line_end)` into the trimmed spans of its cells, or returns
+ * `null` when it isn't a table row. A row starts with `|` and ends with a second one, with only
+ * whitespace after it.
  *
- * A valid row starts with `|` and ends — after optional trailing whitespace —
- * with `|`, yielding at least one cell. Returns each cell's trimmed
- * `[start, end)` source span, or `null` when the line is not a valid pipe row
- * (no leading `|`, no trailing `|`, or zero cells).
- *
- * Pipe-finding honors two protections so the cell content can hold a literal
- * `|`: an inline-code span (a `` ` `` to its matching `` ` `` on the same line —
- * an unclosed `` ` `` is literal and protects nothing) shields the pipes inside
- * it, and a `\|` escape is consumed as a literal pipe. The escape is
- * table-cell-scoped — the caller's inline tokenizer performs the matching
- * `\|` → `|` substitution; this scanner only declines to split there.
+ * Two kinds of `|` don't split: one inside an inline code span, and an escaped `\|`. The escape
+ * stays in the span, for the inline tokenizer to replace.
  *
  * @nodocs
  */
@@ -415,7 +384,10 @@ export const mdz_split_table_row = (
 	return cells;
 };
 
-/** Classify a trimmed delimiter cell `[start, end)`; `false` when it is not a valid delimiter cell. */
+/**
+ * The alignment of a trimmed delimiter cell `[start, end)`, or `false` when it isn't a valid
+ * one.
+ */
 const table_delimiter_align = (text: string, start: number, end: number): MdzTableAlign | false => {
 	let i = start;
 	let j = end;
@@ -432,10 +404,9 @@ const table_delimiter_align = (text: string, start: number, end: number): MdzTab
 };
 
 /**
- * Parse a table delimiter row (`| --- | :-: | ---: |`) into its per-column
- * alignment, or `null` when the line is not a valid delimiter row. Each cell
- * must be an optional leading `:`, one or more `-`, and an optional trailing
- * `:`. Splits with `mdz_split_table_row` so the column count matches the header.
+ * Parses a table's delimiter row (`| --- | :-: | ---: |`) to the alignment of each column, or
+ * returns `null` when the line isn't one. A cell is one or more `-` with an optional `:` on
+ * either side.
  *
  * @nodocs
  */
@@ -456,8 +427,7 @@ export const mdz_parse_table_delimiter = (
 };
 
 /**
- * Lowercase an ASCII letter code; passes other chars through.
- * Mirrors the `[A-Z] → [a-z]` shift without touching non-ASCII.
+ * Lowercases an ASCII letter's char code. Other codes pass through.
  *
  * @nodocs
  */
@@ -465,13 +435,9 @@ export const ascii_to_lower = (char_code: number): number =>
 	char_code >= A_UPPER && char_code <= Z_UPPER ? char_code + 32 : char_code;
 
 /**
- * Case-insensitive URL scheme prefix check. Returns the prefix length
- * (8 for `https://`, 7 for `http://`) or 0 if neither matches at `pos`.
- *
- * URI schemes are case-insensitive per RFC 3986 §3.1, and mobile keyboards
- * routinely auto-capitalize the first letter of a sentence, producing
- * `Https://` etc. The original case is preserved in the emitted reference —
- * browsers normalize schemes themselves.
+ * The length of the `https://` or `http://` prefix at `pos`, or 0 when there is none. The match
+ * ignores case, since schemes do (RFC 3986 §3.1) and mobile keyboards capitalize the start of a
+ * sentence.
  *
  * @nodocs
  */
@@ -506,7 +472,7 @@ export const match_url_prefix_case_insensitive = (s: string, pos: number): 0 | 7
 };
 
 /**
- * Check if character code is a letter (A-Z, a-z).
+ * Whether a char code is an ASCII letter.
  *
  * @nodocs
  */
@@ -514,7 +480,8 @@ export const is_letter = (char_code: number): boolean =>
 	(char_code >= A_UPPER && char_code <= Z_UPPER) || (char_code >= A_LOWER && char_code <= Z_LOWER);
 
 /**
- * Check if character code is valid for tag name (letter, number, hyphen, underscore).
+ * Whether a char code can appear in a tag or attribute name: an ASCII letter or digit, `-`, or
+ * `_`. The first char must also pass `is_letter`.
  *
  * @nodocs
  */
@@ -525,15 +492,8 @@ export const is_tag_name_char = (char_code: number): boolean =>
 	char_code === UNDERSCORE;
 
 /**
- * Check if character is part of a word for word boundary detection.
- * Used to prevent intraword emphasis — see `is_delimiter_outer_blocker`.
- *
- * Only alphanumeric characters (A-Z, a-z, 0-9) are word characters.
- * Formatting delimiters (`*`, `_`, `~`) fall outside all three ranges,
- * so they're naturally excluded without explicit checks.
- *
- * This prevents false positives with snake_case identifiers while allowing
- * adjacent formatting like `**bold**_italic_`.
+ * Whether a char code is an ASCII letter or digit, the word chars of mdz's boundary rules.
+ * Everything else is a boundary, including `_`, CJK, and accented letters.
  *
  * @nodocs
  */
@@ -543,12 +503,9 @@ export const is_word_char = (char_code: number): boolean =>
 	(char_code >= ZERO && char_code <= NINE);
 
 /**
- * Whether a char on the **outer** side of an emphasis delimiter blocks it —
- * the char before an opener, or the char after a closer: a word char, plus
- * `_` itself for `_`. Italic is self-opaque, so runs like `__init__` never
- * pair; the doubled delimiters (`**`, `~~`) share the boundary rule but not
- * the self-opacity. The one outer boundary predicate, shared by the lexer,
- * the streaming parser, and the streaming auto-link span resolution.
+ * Whether a char on the outer side of an emphasis delimiter blocks it: the char before an
+ * opener, or after a closer. A word char does. So does `_` for the `_` delimiter, which keeps
+ * runs like `__init__` literal.
  *
  * @param delimiter - the delimiter being opened or closed
  * @nodocs
@@ -557,10 +514,10 @@ export const is_delimiter_outer_blocker = (char_code: number, delimiter: string)
 	is_word_char(char_code) || (char_code === UNDERSCORE && delimiter === '_');
 
 /**
- * Whether a char on the **inner** side of an emphasis delimiter blocks it —
- * the char after an opener, or the char before a closer: whitespace. So
- * `** x **`, `_ x _`, and `2 ** 3 ** 4` stay literal, and a stray delimiter
- * can't pair a closer with the next opener across the text between two spans.
+ * Whether a char on the inner side of an emphasis delimiter blocks it: the char after an
+ * opener, or before a closer. Whitespace does, so `** x **` and `2 ** 3 ** 4` stay literal, and
+ * a stray delimiter can't pair a closer with the next opener and format the text between two
+ * spans.
  *
  * @nodocs
  */
@@ -568,15 +525,8 @@ export const is_delimiter_inner_blocker = (char_code: number): boolean =>
 	char_code === NEWLINE || is_line_whitespace(char_code);
 
 /**
- * Lookup table for valid URI path characters per RFC 3986.
- * Replaces a 16-comparison chain with a single array access.
- *
- * Valid characters:
- * - unreserved: A-Z a-z 0-9 - . _ ~
- * - sub-delims: ! $ & ' ( ) * + , ; =
- * - path allowed: : @
- * - separators: / ? #
- * - percent-encoding: %
+ * The chars allowed in a link reference: those of RFC 3986 except `[` and `]`. The set includes
+ * delimiters like `*` and `_`, so an auto-link's scan runs over them.
  */
 const PATH_CHAR_TABLE: Uint8Array = (() => {
 	const t = new Uint8Array(128);
@@ -612,23 +562,46 @@ const PATH_CHAR_TABLE: Uint8Array = (() => {
 	return t;
 })();
 
-/** @nodocs */
+/**
+ * Whether a char code can appear in a link reference, for markdown links and auto-links alike.
+ *
+ * @nodocs
+ */
 export const is_valid_path_char = (char_code: number): boolean =>
 	char_code < 128 && PATH_CHAR_TABLE[char_code] === 1;
 
-// Character classes for the plain-text run scanners (the hottest loops in
-// both parsers) — one table load per character instead of a comparison chain.
-// A zero class is the common case: the char can't end or interrupt a text run.
+// Character classes for the parsers' plain-text run scanners. A char with a zero class can't
+// end or interrupt a text run.
 
-/** Always ends a text run: `` ` `` `*` `_` `~` `[` `]` `<`. @nodocs */
+/**
+ * Always ends a text run: `` ` `` `*` `_` `~` `[` `]` `<`.
+ *
+ * @nodocs
+ */
 export const TEXT_CLASS_STOP = 1;
-/** `\n` — run handling is context-dependent (soft break, paragraph break, block lookahead). @nodocs */
+/**
+ * `\n`, which ends a text run or not depending on what follows.
+ *
+ * @nodocs
+ */
 export const TEXT_CLASS_NEWLINE = 2;
-/** `h`/`H` — potential URL scheme start, needs the prefix probe. @nodocs */
+/**
+ * `h` or `H`, which can start a URL scheme.
+ *
+ * @nodocs
+ */
 export const TEXT_CLASS_URL = 4;
-/** `.` — potential relative-path start, needs the `is_path_boundary` probe. @nodocs */
+/**
+ * `.`, which can start a relative path.
+ *
+ * @nodocs
+ */
 export const TEXT_CLASS_PATH = 8;
-/** `\` — a literal-pipe escape candidate inside table cells only. @nodocs */
+/**
+ * `\`, which can escape a pipe, in table cells only.
+ *
+ * @nodocs
+ */
 export const TEXT_CLASS_BACKSLASH = 16;
 
 /** @nodocs */
@@ -649,7 +622,7 @@ export const TEXT_SCAN_CLASS: Uint8Array = (() => {
 	return t;
 })();
 
-// trailing chars that never end a URL/path reference
+/** Whether a char code is punctuation that never ends a URL or path reference. */
 const is_trailing_punctuation = (char_code: number): boolean =>
 	char_code === PERIOD ||
 	char_code === COMMA ||
@@ -660,20 +633,14 @@ const is_trailing_punctuation = (char_code: number): boolean =>
 	char_code === RIGHT_BRACKET;
 
 /**
- * Trim the trailing characters a URL/path scan consumed that read as
- * surrounding prose rather than the reference, per GFM's autolink
- * conventions, repeated until nothing more trims:
- * - trailing punctuation `.,;:!?]`
- * - an unbalanced trailing `)` (parens are valid in path components, so a
- *   balanced `(…)` stays)
+ * Trims the end of a scanned URL or path that reads as the surrounding prose, until neither of
+ * these is left:
  *
- * Note on `]`: the mdz parsers (`mdz.ts`, `mdz_stream_parser_url.ts`,
- * `mdz_lexer.ts`) scan URL/path chars through `is_valid_path_char`, which
- * already rejects `]` — so it can never reach this function via parser flow.
- * The `]` branch here is for external callers using this helper directly on
- * arbitrary URL-ish input as part of the published `@fuzdev/mdz` surface.
+ * - the punctuation `.,;:!?]`
+ * - a `)` with no matching `(`, so a balanced `(…)` stays
  *
- * Tracks the end index and slices once, avoiding O(n²) string slicing.
+ * What's left can be only the prefix, like `https://`, or empty. The parsers never pass a `]`,
+ * which `is_valid_path_char` rejects: it's trimmed for direct callers.
  */
 export const mdz_trim_url_punctuation = (url: string): string => {
 	let end = url.length;
@@ -703,11 +670,11 @@ export const mdz_trim_url_punctuation = (url: string): string => {
 };
 
 /**
- * End of the URI-char run starting at `start` — where an auto-link scan
- * stops, before any trailing trim. A path opened by `(` (`paren_opened`,
- * see `is_path_boundary`) also ends before the `)` that matches that opener:
- * a `(` inside the path raises the depth, so `(./Foo_(bar))` scans
- * `./Foo_(bar)`.
+ * The end of the run of reference chars at `start`, before any trailing trim
+ * (`mdz_trim_url_punctuation`).
+ *
+ * @param paren_opened - whether a `(` comes right before the path (see `is_path_boundary`). The
+ *   path then also ends before the `)` that matches it, so `(./Foo_(bar))` scans `./Foo_(bar)`
  *
  * @nodocs
  */
@@ -730,33 +697,27 @@ export const scan_uri_chars_end = (text: string, start: number, paren_opened: bo
 };
 
 /**
- * Whether an internal path reference is only its prefix (`./`, `../`)
- * with nothing after it — such a reference never links, since a path is its
- * prefix plus at least one URI char.
+ * Whether a path reference is only its prefix, `./` or `../`, which is never auto-linked.
  *
  * @nodocs
  */
 export const is_bare_path_prefix = (reference: string): boolean =>
 	reference === './' || reference === '../';
 
-// the char code `distance` chars before `index`, or `-1` past the start of input
+/** The char code `distance` chars before `index`, or `-1` past the start of the text. */
 const char_code_before = (text: string, index: number, distance: number): number =>
 	index >= distance ? text.charCodeAt(index - distance) : -1;
 
 /**
- * Whether an auto-detected path (`./…`, `../…`) may start after the
- * given characters: at the start of input, after a space, tab, or newline, or
- * after an opening `(` that is itself neither glued to a word char nor the
- * `](` of markdown link syntax. The paren case covers parenthesized
- * references like `(./foo.md)` and `(see ./docs)` — a path opened by `(` ends
- * at its matching `)` (`scan_uri_chars_end`), and an unbalanced `)` after a
- * whitespace-opened path is trimmed by `mdz_trim_url_punctuation` — while
- * call-shaped `foo(./bar)` and a failed link's `[text](./foo bar)` stay
- * literal. Every other preceding character (word chars, `[`, `{`, quotes,
- * `*`, `_`, `~`, `/`, `.`) keeps a following path literal.
+ * Whether an auto-linked path (`./…`, `../…`) may start after the given chars: at the start of
+ * the input, after a space, tab, or newline, or after a `(`.
  *
- * @param prev - the char code directly before the path, or `-1` at the start of input
- * @param before_prev - the char code before `prev`, or `-1` at the start of input
+ * The `(` counts only when no word char or `]` comes before it. So `(./foo.md)` and
+ * `(see ./docs)` link, and the call-shaped `foo(./bar)` and a failed link's `[text](./foo bar)`
+ * stay literal.
+ *
+ * @param prev - the char code directly before the path, or `-1` at the start of the input
+ * @param before_prev - the char code before `prev`, or `-1` when there is none
  * @nodocs
  */
 export const is_path_boundary = (prev: number, before_prev: number): boolean =>
@@ -767,10 +728,8 @@ export const is_path_boundary = (prev: number, before_prev: number): boolean =>
 	(prev === LEFT_PAREN && before_prev !== RIGHT_BRACKET && !is_word_char(before_prev));
 
 /**
- * Check if position in text is the start of a relative path (`./` or `../`).
- * Must sit at a path boundary (see `is_path_boundary`): start of input,
- * whitespace, or a `(` not glued to a word or a `]`.
- * Rejects prefix followed by whitespace, slash, or end of string.
+ * Whether an auto-linked path starts at `index`: a `./` or `../` at a path boundary
+ * (`is_path_boundary`), with a next char that isn't a space, tab, newline, or slash.
  *
  * @nodocs
  */
@@ -797,16 +756,16 @@ export const is_at_relative_path = (text: string, index: number): boolean => {
 	return false;
 };
 
-/**
- * Extracts plain text content from an array of mdz nodes, recursing into children.
- */
+/** Extracts plain text content from an array of mdz nodes, recursing into children. */
 export const mdz_text_content = (nodes: Array<MdzNode>): string =>
 	nodes
 		.map((n) => ('children' in n ? mdz_text_content(n.children) : 'content' in n ? n.content : ''))
 		.join('');
 
-// lowercase slug for heading ids: lowercase, strip chars outside word/space/hyphen,
-// then collapse whitespace and hyphen runs into a single `-` (empty segments dropped)
+/**
+ * Lowercases, drops everything but ASCII letters, digits, `_`, `-`, and whitespace, then turns
+ * each run of whitespace and `-` into one `-`, with none at the ends.
+ */
 const slugify = (str: string): string =>
 	str
 		.toLowerCase()
@@ -816,45 +775,39 @@ const slugify = (str: string): string =>
 		.join('-');
 
 /**
- * Generates a lowercase slug id for a heading from its child nodes.
- * Follows standard markdown conventions (GitHub, etc.) where heading IDs are lowercased.
+ * Generates a heading's `id` from its child nodes: its text as a lowercase slug,
+ * `async-patterns` for `## Async Patterns`.
+ *
+ * Of the letters and digits only ASCII ones survive: `Café` gives `caf`, and `你好` gives an empty
+ * string. Ids aren't deduplicated: two headings with the same text get the same one.
  */
 export const mdz_heading_id = (nodes: Array<MdzNode>): string => slugify(mdz_text_content(nodes));
 
-/**
- * Generates a lowercase slug id for a heading from plain text content.
- * Used by the streaming parser which tracks text content directly
- * rather than building `MdzNode[]` trees.
- */
+/** `mdz_heading_id` for a heading's plain text, for a caller with no nodes. */
 export const mdz_heading_id_from_text = (text: string): string => slugify(text);
 
 /**
- * Prepares top-level nodes for inline rendering by unwrapping a lone paragraph
- * into its children, so `inline` output has no block `<p>`.
- * Multiple blocks or a non-paragraph block can't be inline and return unchanged.
- *
- * @param nodes - top-level nodes from `mdz_parse`
- * @returns the lone paragraph's children, otherwise `nodes`
+ * Prepares top-level nodes for inline rendering: a lone paragraph is replaced by its children,
+ * so that the output has no `<p>`. Anything else returns unchanged, block elements included.
  */
 export const mdz_unwrap_inline = (nodes: Array<MdzNode>): Array<MdzNode> => {
 	const first = nodes[0];
 	return nodes.length === 1 && first?.type === 'Paragraph' ? first.children : nodes;
 };
 
-/**
- * Check if a string is a URL (`https://` or `http://`).
- * Requires at least one valid character after the protocol.
- * Rejects whitespace and characters that can't start a valid hostname.
- */
 const URL_PATTERN = /^https?:\/\/[^\s)\]}<>.,:/?#!]/i;
+/**
+ * Whether a string starts with `https://` or `http://`, in any case, then a char other than
+ * whitespace and `)]}<>.,:/?#!`. The rest isn't checked: `https://a b` passes.
+ */
 export const mdz_is_url = (s: string): boolean => URL_PATTERN.test(s);
 
-/**
- * Check if a link reference is safe to use as an `href` attribute.
- * References without a colon are always safe (paths, fragments, queries).
- * References with a colon must use `http(s)://` — rejects `javascript:`, `data:`, etc.
- */
 const SAFE_PROTOCOL_PATTERN = /^https?:\/\//i;
+/**
+ * Whether a link reference is safe as an `href`: it has no colon, or it starts with `https://`
+ * or `http://`. That rejects `javascript:` and `data:`, and also a path that holds a colon,
+ * like `./file.ts:12`. A protocol-relative `//host` passes.
+ */
 export const mdz_is_safe_reference = (reference: string): boolean =>
 	!reference.includes(':') || SAFE_PROTOCOL_PATTERN.test(reference);
 
@@ -875,8 +828,8 @@ const VOID_ELEMENTS = new Set([
 ]);
 
 /**
- * Check if an element name is an HTML void element (`br`, `img`, `hr`, ...).
- * Void elements render self-closing; any parsed children are dropped.
+ * Whether an element name is an HTML void element, like `br` or `img`. The renderers drop a
+ * void element's children.
  */
 // TODO the parsers don't know void-ness — `<br>text</br>` parses as an open/close
 // pair with children that renderers silently drop; consider treating void tags as
@@ -884,11 +837,11 @@ const VOID_ELEMENTS = new Set([
 export const mdz_is_void_element = (name: string): boolean => VOID_ELEMENTS.has(name);
 
 /**
- * The closed, global set of attribute names allowed on rendered HTML elements.
- * Every name is inert on any element (no URL, no script, no focus or DOM
- * clobbering), so element safety is independent of which element names a
- * consumer registers. Anything outside this set is dropped by
- * `mdz_filter_element_attributes`.
+ * The attributes that mdz content can set on an HTML element. The renderers drop the rest.
+ *
+ * On any element, none of them takes a URL or a script, moves focus, or can clobber the DOM as
+ * `id` and `name` do. That's what lets one list serve whichever elements a consumer registers,
+ * so hold an addition to the same test.
  */
 export const ALLOWED_ELEMENT_ATTRIBUTES: ReadonlySet<string> = new Set([
 	'class',
@@ -902,10 +855,10 @@ export const ALLOWED_ELEMENT_ATTRIBUTES: ReadonlySet<string> = new Set([
 	'aria-labelledby'
 ]);
 
-// filters an element's parsed attributes against the allowlist, returning a
-// name→value object ready to spread onto `<svelte:element {...}>`. Disallowed
-// names are dropped (DEV-warned). Used identically by MdzNodeView,
-// MdzStreamNodeView, and mdz_to_svelte, so precompiled and runtime output match.
+/**
+ * Filters a tag's parsed attributes to those in `allowlist`, as an object to spread onto the
+ * element. Each dropped name logs a warning in dev.
+ */
 export const mdz_filter_element_attributes = (
 	element_name: string,
 	attributes: Array<MdzAttribute>,
@@ -924,11 +877,12 @@ export const mdz_filter_element_attributes = (
 	return filtered;
 };
 
-// filters a component's parsed attributes against its registered `props`,
-// returning a name→value props object spread onto `<Component {...props}>`.
-// Omitted `props` passes nothing, `'all'` passes everything; dropped names are
-// DEV-warned. Used identically by MdzNodeView, MdzStreamNodeView, and
-// mdz_to_svelte, so precompiled and runtime output match.
+/**
+ * Filters a tag's parsed attributes to the component's registered `props`, as an object to
+ * spread onto the component. Each dropped name logs a warning in dev.
+ *
+ * @param props - `undefined` allows no attributes, `'all'` allows every one
+ */
 export const mdz_filter_component_attributes = (
 	component_name: string,
 	attributes: Array<MdzAttribute>,
@@ -947,16 +901,17 @@ export const mdz_filter_component_attributes = (
 	return filtered;
 };
 
-// normalizes a component registry entry to its config form
+/** Normalizes a component registry entry to its config form. */
 export const mdz_component_config = (
 	entry: Component<any, any> | MdzComponentConfig
 ): MdzComponentConfig => (typeof entry === 'function' ? { component: entry } : entry);
 
-// reconstructs authored attribute text (` name="value"` / ` name`) for the
-// unregistered-tag literal placeholder. The quote char is chosen so a value
-// containing one quote type stays balanced — a parsed value holds at most one
-// (a `"`-delimited value can't contain `"`, a `'`-delimited one can't contain
-// `'`). The caller interpolates the result as Svelte text (auto-escaped).
+/**
+ * Formats attributes in mdz syntax (` name="value"` or ` name`), for an unregistered
+ * tag's placeholder. The result isn't escaped, so render it as text.
+ *
+ * A value holding a `"` is quoted with `'`. A parsed value never holds both.
+ */
 export const mdz_format_unregistered_attributes = (attributes: Array<MdzAttribute>): string => {
 	let text = '';
 	for (const attr of attributes) {
@@ -971,20 +926,20 @@ export const mdz_format_unregistered_attributes = (attributes: Array<MdzAttribut
 };
 
 /**
- * Resolves a relative path (`./` or `../`) against a base path.
- * The base is treated as a directory regardless of trailing slash
- * (`'/docs/usage'` and `'/docs/usage/'` behave identically).
- * Handles embedded `.` and `..` segments within the reference
- * (e.g., `'./a/../b'` → navigates up then down).
- * Clamps at root — excess `..` segments stop at `/` rather than escaping.
+ * Resolves a relative path against a base path, folding `.` and `..` segments. Excess `..`
+ * segments stop at the root.
  *
- * @param reference - a relative path starting with `./` or `../`
- * @param base - An absolute base path (e.g., `'/docs/usage/'`). Empty string is treated as root.
- * @returns an absolute resolved path (e.g., `'/docs/usage/grammar'`)
+ * The whole reference is folded, a query or fragment included: `./a?x=/../b` loses its query.
+ *
+ * @param reference - a path starting with `./` or `../`
+ * @param base - an absolute path, like `/docs/usage/`. It's treated as a directory with or
+ *   without the trailing slash, and an empty string is the root
+ * @returns the absolute path, like `/docs/usage/grammar`, or an empty string when a reference
+ *   with no trailing slash resolves to the root
  */
 export const mdz_resolve_relative_path = (reference: string, base: string): string => {
 	const segments = base.split('/');
-	// Remove trailing empty from split (e.g., '/docs/usage/' → ['', 'docs', 'mdz', ''])
+	// Remove trailing empty from split (e.g., '/docs/usage/' → ['', 'docs', 'usage', ''])
 	// but keep the root segment ([''] from '' base or ['', ''] from '/').
 	if (segments.length > 1 && segments.at(-1) === '') segments.pop();
 	const trailing = reference.endsWith('/');
@@ -1000,9 +955,11 @@ export const mdz_resolve_relative_path = (reference: string, base: string): stri
 	return segments.join('/');
 };
 
-// `/a` → `a`, `//a` → `a` — the pathname form `resolve()` takes; `\` counts as a
-// slash too, and tab/LF/CR are dropped, since browsers read `/\host` and
-// `/<tab>/host` as protocol-relative
+/**
+ * Strips a path's leading slashes, for the pathname form that SvelteKit's `resolve()` takes.
+ * Backslashes, tabs, and line breaks go too, since browsers read `/\host` and `/<tab>/host` as
+ * protocol-relative.
+ */
 const strip_leading_slashes = (path: string): string => {
 	let i = 0;
 	for (;;) {
@@ -1015,19 +972,17 @@ const strip_leading_slashes = (path: string): string => {
 };
 
 /**
- * How a `Link` node's `reference` should render, shared by all three renderers
- * (`MdzNodeView`, `MdzStreamNodeView`, `mdz_to_svelte`) so the safety gate and
- * the resolve-vs-raw classification can't drift between them.
+ * How a `Link` node's `reference` renders, as classified by `mdz_classify_link`.
+ *
  * @nodocs
  */
 export type MdzLinkRender =
 	/** Unsafe protocol — render children only, no `<a>`. */
 	| { kind: 'unsafe' }
 	/**
-	 * Absolute path — render `resolve(path)` (needs `$app/paths`). `path` is the
-	 * reference minus its leading slash, SvelteKit's pathname form, which only
-	 * prepends the base path (or `#` under hash routing; a relative `./`/`../`
-	 * prefix under `paths.relative` SSR) and keeps the rest verbatim.
+	 * Absolute path, or a relative one resolved against the base: render `resolve(path)`, from
+	 * `$app/paths`. `path` has no leading slash, the pathname form that `resolve()` prefixes
+	 * and otherwise keeps verbatim.
 	 */
 	| { kind: 'resolve'; path: string }
 	/** Internal fragment/query/relative/bare ref — raw `href`, no `resolve()`. */
@@ -1036,15 +991,18 @@ export type MdzLinkRender =
 	| { kind: 'external'; href: string };
 
 /**
- * Classify a `Link` reference into how it should render. Pure — no rendering,
- * no context; `base` is the resolved base path (or `undefined`).
+ * Classifies how a `Link` reference renders. Every renderer uses it, so that the safety gate
+ * and the choice of `resolve()` or a raw `href` can't drift between them.
  *
- * Absolute references are authored URLs, not SvelteKit route ids: they classify
- * as `resolve` with the base-relative pathname, never a leading-slash route id,
- * whose resolution would drop `(group)` and empty segments, decode `[x+nn]`
- * escapes, and throw on `[param]` segments. A leading `/` followed by any `/`
- * or `\` run collapses to one `/`, so `//host` and `/\host` stay under the base
- * rather than becoming protocol-relative.
+ * An absolute reference is an authored URL, not a SvelteKit route id. As a route id,
+ * `resolve()` would drop its `(group)` and empty segments, decode `[x+nn]` escapes, and throw
+ * on `[param]` segments. So it's passed without its leading slashes, which also keeps `//host`
+ * under the site's base rather than protocol-relative.
+ *
+ * @param link_type - `undefined`, as on a streamed link that's still open, classifies as
+ *   external
+ * @param base - the path that relative references resolve against, or `undefined` to leave them
+ *   to the browser
  * @nodocs
  */
 export const mdz_classify_link = (
@@ -1068,10 +1026,9 @@ export const mdz_classify_link = (
 };
 
 /**
- * Push a node into a children array, coalescing with the previous Text node.
- * Mutates `prev.content` and `prev.end` when both are Text, avoiding array growth
- * and an extra allocation. Callers must own `dest` and not retain references to
- * the prior last element across the call.
+ * Appends a node to a children array, merging it into the last one when both are `Text`.
+ *
+ * @mutates dest - pushes `node`, or extends the last node's `content` and `end` in place
  */
 export const mdz_push_merging_text = (dest: Array<MdzNode>, node: MdzNode): void => {
 	if (node.type === 'Text') {
@@ -1086,8 +1043,8 @@ export const mdz_push_merging_text = (dest: Array<MdzNode>, node: MdzNode): void
 };
 
 /**
- * Return a new array with adjacent Text nodes merged into single nodes.
- * Fast path: returns the original array when no merging is needed.
+ * Merges adjacent `Text` nodes. Returns the same array when there are none to merge, and a new
+ * one otherwise, leaving the input nodes unchanged.
  */
 export const mdz_merge_adjacent_text = (nodes: Array<MdzNode>): Array<MdzNode> => {
 	if (nodes.length <= 1) return nodes;
@@ -1131,10 +1088,11 @@ export const mdz_merge_adjacent_text = (nodes: Array<MdzNode>): Array<MdzNode> =
 };
 
 /**
- * Extracts a single tag (component or element) if it's the only non-whitespace content.
+ * The one `Component` or `Element` in a paragraph's nodes, or `null` when the paragraph holds
+ * anything else but whitespace text. Such a tag isn't wrapped in a paragraph, following MDX.
  *
- * @returns the tag node if paragraph wrapping should be skipped (MDX convention),
- *   or `null` if the content should be wrapped in a paragraph
+ * Whitespace here includes Unicode's, unlike in `has_non_whitespace`, so a no-break space
+ * beside the tag is dropped.
  */
 export const mdz_extract_single_tag = (
 	nodes: Array<MdzNode>

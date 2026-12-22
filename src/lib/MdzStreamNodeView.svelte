@@ -1,3 +1,9 @@
+<!--
+@component
+Renders one `MdzStreamNode` as `node`, or a list of them as `nodes`, with no wrapper element.
+The streaming counterpart of `MdzNodeView`.
+-->
+
 <script lang="ts">
 	import { DEV } from 'esm-env';
 	import { resolve } from '$app/paths';
@@ -44,8 +50,7 @@
 	// While a Code/Codeblock container is open, streamed text accumulates in
 	// `children`; `MdzStreamState` collapses it into `content` at close. Joining
 	// the children makes the content visible as it streams instead of popping in
-	// all at once when the fence closes (`content` is preferred after close —
-	// it's identical, the children are just retained in the render tree).
+	// all at once when the fence closes. After that, `content` holds the same text.
 	const streaming_content = (n: MdzStreamNode): string =>
 		n.content || n.children.map((c) => c.content).join('');
 
@@ -96,7 +101,8 @@ tree instead of per node. -->
 				config.props
 			)}
 			<!-- a per-node boundary: a component that throws (say on an unexpected prop
-			value) degrades to its literal placeholder instead of taking down the tree -->
+			value) shows its literal placeholder instead of taking down the tree. On the
+			server that needs `render`'s `transformError`, or the error propagates -->
 			<svelte:boundary onerror={on_component_error}>
 				<config.component {...props}>
 					{#if node.children.length > 0}
@@ -158,10 +164,7 @@ tree instead of per node. -->
 		<blockquote>{@render render_children(node.children)}</blockquote>
 	{:else if node.type === 'Table'}
 		{@const align = node.align ?? []}
-		<!-- by grammar the header row is always first (and the only one) — read
-		it by index and skip it per-row in the body, rather than filtering: a
-		filter re-partitions every prior row on each streamed row append,
-		going O(n²) across a streamed table -->
+		<!-- by grammar the header row is always first, and the only one -->
 		{@const header_row = node.children[0]?.header ? node.children[0] : undefined}
 		<table>
 			{#if header_row}

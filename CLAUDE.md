@@ -262,11 +262,14 @@ attributes as `<code>`, children still rendered as mdz content) and
 `mdz_to_svelte` sets `has_unconfigured_tags` so the preprocessor skips
 precompiling such trees. Element attributes filter to a closed, hand-vetted
 allowlist of inert names (nothing URL-, script-, or DOM-clobbering-bearing), so
-element safety is independent of which element names a consumer registers;
+an element's attributes are inert whichever elements a consumer registers. The
+element names aren't vetted: a registered `script` or `style` acts on the
+content's text, so leave both out with untrusted content;
 component attributes pass only the props named at registration (`{component,
 props: [...]}`; a bare entry passes none, `props: 'all'` everything), and each
 rendered component sits in its own `<svelte:boundary>` so one that throws on an
-unexpected value degrades to the placeholder instead of breaking the tree. Link references pass the `mdz_is_safe_reference`
+unexpected value degrades to the placeholder instead of breaking the tree (on the server this
+needs `render`'s `transformError`). Link references pass the `mdz_is_safe_reference`
 protocol gate before becoming an `href`. Any future raw-HTML emission (e.g. collapsing static subtrees to
 pre-rendered HTML strings rendered via `{@html}`) would move XSS-escaping out
 of Svelte and into mdz's own emitter — a trust-boundary change to design

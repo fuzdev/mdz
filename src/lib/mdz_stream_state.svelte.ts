@@ -1,9 +1,5 @@
 /**
- * Reactive state for the mdz streaming renderer.
- *
- * Maintains a reactive tree of `MdzStreamNode` objects that Svelte 5 can
- * efficiently update. Opcodes from `MdzStreamParser` are applied via
- * `apply()` or `apply_batch()`, mutating the tree in place.
+ * The reactive tree behind `MdzStream`, built by applying the opcodes of `MdzStreamParser`.
  *
  * @module
  */
@@ -14,29 +10,32 @@ import type { MdzNodeId, MdzNodeType, MdzOpcode } from './mdz_opcodes.ts';
 import type { MdzAttribute, MdzTableAlign } from './mdz.ts';
 
 /**
- * A reactive node in the stream renderer tree.
- * Fields are `$state` so Svelte re-renders only what changes.
+ * A node in the tree of `MdzStreamState`. The fields that change after the node opens are
+ * `$state`. The others are set once, at open.
+ *
+ * Some values arrive only when the node closes: a heading's `heading_id`, and the `reference`
+ * and `link_type` of a `[text](url)` link. An open `Code` or `Codeblock` keeps its text in
+ * `children`, and its `content` is empty until it closes.
  */
 export class MdzStreamNode {
 	id: MdzNodeId;
 	type: MdzNodeType;
 	content: string = $state('');
 	children: Array<MdzStreamNode> = $state([]);
-	// metadata
 	level?: 1 | 2 | 3 | 4 | 5 | 6;
 	reference?: string = $state();
 	link_type?: 'external' | 'internal' = $state();
 	name?: string;
-	/** Parsed tag attributes (Element/Component nodes); known at open, never mutated, so plain not `$state`. */
+	/** Every attribute as parsed (`Element` and `Component` nodes). */
 	attributes?: Array<MdzAttribute>;
 	lang?: string | null;
 	heading_id?: string = $state();
 	ordered?: boolean;
 	start_number?: number;
 	number?: number;
-	/** Per-column alignment (Table nodes). */
+	/** Per-column alignment (`Table` nodes). */
 	align?: Array<MdzTableAlign>;
-	/** Whether this is the header row (TableRow nodes). */
+	/** Whether this is the header row (`TableRow` nodes). */
 	header?: boolean;
 
 	constructor(id: MdzNodeId, type: MdzNodeType) {
@@ -46,14 +45,11 @@ export class MdzStreamNode {
 }
 
 /**
- * Reactive state manager for streaming mdz content.
- * Apply opcodes to incrementally build and update the render tree.
+ * Builds a reactive tree from the opcodes of one `MdzStreamParser`.
  *
- * Lifecycle: one state instance per stream, paired with one `MdzStreamParser`.
- * Opcodes must be applied exactly once, in emission order — `take_opcodes()`
- * batches can be split or concatenated freely, but never reordered, skipped,
- * or replayed. There is no `reset()`; to restart a stream, construct a new
- * parser and a new state.
+ * Apply every opcode exactly once, in the order the parser emitted them. Batches can be split
+ * or joined. In dev, an opcode that targets an unknown or closed node throws. In production
+ * it's ignored. There is no reset: to restart a stream, make a new parser and a new state.
  */
 export class MdzStreamState {
 	root: Array<MdzStreamNode> = $state([]);
@@ -65,13 +61,12 @@ export class MdzStreamState {
 	#stack: Array<MdzNodeId> = [];
 
 	/**
-	 * Children array of the container at `stack_idx - 1` — the parent of a
-	 * node sitting at `stack_idx` on the stack — or `root` when the node is
-	 * top-level. There is no parent map: a stack-resident node's parent is
-	 * the stack entry below it, and every other opcode target (text being
-	 * trimmed, wrap targets) lives in the innermost open container, so the
-	 * stack answers all parent lookups. See the matching invariants in
-	 * `mdz_opcodes_to_nodes`.
+	 * The `children` array that holds the node at `stack_idx` on the stack, or `root` for a
+	 * top-level one. Pass the stack's length for a node in the innermost open container.
+	 *
+	 * The stack answers every parent lookup, so no parent map is needed: a node on the stack
+	 * has its parent just below it, and any other node that an opcode targets is in the
+	 * innermost open container. `mdz_opcodes_to_nodes` relies on the same.
 	 */
 	#parent_children_at(stack_idx: number): Array<MdzStreamNode> {
 		if (stack_idx <= 0) return this.root;
@@ -84,18 +79,12 @@ export class MdzStreamState {
 		return parent ? parent.children : this.root;
 	}
 
-	/**
-	 * Register a new node and attach it to its current parent (innermost open
-	 * container, or root). Shared by `open`, `text`, and `void` paths.
-	 */
+	/** Registers a new node and appends it to the innermost open container, or to the root. */
 	#attach(node: MdzStreamNode): void {
 		this.#nodes.set(node.id, node);
 		this.#parent_children_at(this.#stack.length).push(node);
 	}
 
-	/**
-	 * Apply a single opcode.
-	 */
 	apply(opcode: MdzOpcode): void {
 		switch (opcode.type) {
 			case 'open': {
@@ -359,14 +348,9 @@ export class MdzStreamState {
 	}
 
 	/**
-	 * Remove a node and its descendants from the `#nodes` lookup. Iterative to avoid
-	 * stack overflow on deep trees.
-	 *
-	 * Parser invariant: once a container closes, no future opcode targets that
-	 * subtree (no `append_text` to a closed Text, no nested `wrap`/`revert`).
-	 * Children stay reachable via `parent.children` arrays — only the lookup
-	 * map is pruned. If this invariant is violated, the misbehaving opcode
-	 * triggers a DEV throw in `apply()` and silently no-ops in production.
+	 * Removes a node and its descendants from the `#nodes` lookup, since no later opcode
+	 * targets a closed container's subtree. They stay in the tree through `children`. It's
+	 * iterative, so a deep tree can't overflow the stack.
 	 */
 	#cleanup_node(id: MdzNodeId): void {
 		const queue: Array<MdzNodeId> = [id];
@@ -382,9 +366,6 @@ export class MdzStreamState {
 		}
 	}
 
-	/**
-	 * Apply a batch of opcodes.
-	 */
 	apply_batch(opcodes: Array<MdzOpcode>): void {
 		for (const op of opcodes) {
 			this.apply(op);

@@ -1,15 +1,22 @@
 /**
- * Svelte preprocessor that compiles static `Mdz` content to Svelte markup at build time.
+ * Svelte preprocessor that compiles static `Mdz` content to Svelte markup at build time, so it
+ * isn't parsed at runtime.
  *
- * Detects `Mdz` components with static string `content` props, parses the mdz content,
- * renders each `MdzNode` to equivalent Svelte markup via `mdz_to_svelte`, and replaces
- * the `Mdz` with `MdzPrecompiled` containing pre-rendered children.
+ * An `Mdz` is replaced with an `MdzPrecompiled` when its `content` resolves to a string at build
+ * time, through top-level `const`s included. A ternary of up to ten results, all resolving,
+ * compiles to `{#if}` blocks. Any other usage is left as it is, for the runtime, and so is one with
+ * a spread attribute, a dynamic `base` or `inline`, `source_offsets` set to anything but a literal
+ * `false`, or a tag that the options don't register.
  *
- * Also handles ternary chains (`content={a ? 'x' : b ? 'y' : 'z'}`) where all leaf
- * values are statically resolvable strings, emitting `{#if a}markup_x{:else if b}markup_y{:else}markup_z{/if}`
- * as children of a single `MdzPrecompiled`.
+ * These can differ from the runtime:
  *
- * Truly dynamic `content` props are left untouched.
+ * - An enclosing `MdzRoot` isn't seen, so mirror its components, elements, and code renderers in
+ *   the options. A relative link resolves only against a static `base` on the `Mdz` itself.
+ * - A `const` is matched by name alone. A template variable that shadows one, like an `{#each}`
+ *   item, compiles to the `const`'s value.
+ * - An import the markup needs is skipped when the instance script already imports its name,
+ *   even from another path, so that component renders instead.
+ * - A registered component that throws isn't contained (see `mdz_to_svelte.ts`).
  *
  * @module
  */
@@ -41,43 +48,33 @@ import { mdz_unwrap_inline } from './mdz_helpers.ts';
 import { mdz_to_svelte, type MdzComponentImport, type MdzToSvelteResult } from './mdz_to_svelte.ts';
 
 /**
- * An estree `ImportDeclaration` augmented with Svelte's position data.
- * Svelte's parser adds `start`/`end` to all AST nodes, but the estree
- * types don't declare them.
+ * An estree `ImportDeclaration` with the `start` and `end` that Svelte's parser adds to every
+ * node, which the estree types don't declare.
  */
 type PositionedImportDeclaration = ImportDeclaration & AST.BaseNode;
 
-/**
- * Options for `svelte_preprocess_mdz`.
- */
 export interface SveltePreprocessMdzOptions {
-	/** File patterns to exclude. */
+	/**
+	 * Files to leave alone: a string matches anywhere in the filename, and a `RegExp` is tested
+	 * against it.
+	 */
 	exclude?: Array<string | RegExp>;
 
 	/**
-	 * Component import mapping for mdz content.
-	 * Key: component name as used in mdz (e.g., 'Alert').
-	 * Value: import path (e.g., '#lib/Alert.svelte'), which receives no attributes,
-	 * or `{path, props}` naming the attributes passed as props
-	 * (e.g., `{path: '#lib/Alert.svelte', props: ['status']}`, or `props: 'all'`).
-	 *
-	 * If mdz content references a component not in this map,
-	 * that `Mdz` usage is skipped (left as runtime).
+	 * The components usable in mdz content (see `MdzToSvelteOptions`). An `Mdz` whose content
+	 * has any other is left for the runtime.
 	 */
 	components?: Record<string, MdzComponentImport>;
 
 	/**
-	 * Allowed HTML elements in mdz content (e.g., `{aside: true, details: true}`).
-	 * Values are boolean placeholders for future per-element configuration,
-	 * mirroring the runtime `MdzElements` registry.
-	 * If mdz content references an element not in this record,
-	 * that `Mdz` usage is skipped (left as runtime).
+	 * The HTML elements usable in mdz content (see `MdzToSvelteOptions`). An `Mdz` whose
+	 * content has any other is left for the runtime.
 	 */
 	elements?: Record<string, boolean>;
 
 	/**
-	 * Import sources that resolve to the `Mdz` component.
-	 * Used to verify that `Mdz` in templates refers to mdz's `Mdz.svelte`.
+	 * The import sources that provide the `Mdz` component, matched exactly. A component
+	 * imported from anywhere else is never compiled.
 	 *
 	 * @default ['@fuzdev/mdz/Mdz.svelte']
 	 */
@@ -91,24 +88,26 @@ export interface SveltePreprocessMdzOptions {
 	compiled_component_import?: string;
 
 	/**
-	 * Import path for the inline `code` component (receives `reference`).
-	 * When omitted, inline code compiles to a plain `<code>` element, matching
-	 * `Mdz`'s runtime default. Set e.g. to `@fuzdev/fuz_ui/DocsLink.svelte` to
-	 * auto-link backticked identifiers.
+	 * Import path of the component for inline code, which receives `reference`. When omitted,
+	 * inline code compiles to `<code>`. Set it to `@fuzdev/fuz_ui/DocsLink.svelte` to link
+	 * backticked identifiers to their API docs. Its filename can't match another component's (see
+	 * `MdzToSvelteOptions`).
 	 */
 	code_component_import?: string;
 
 	/**
-	 * Import path for the codeblock component (receives `lang` and `content`).
-	 * When omitted, code blocks compile to a plain `<pre><code>` element. Set
-	 * e.g. to `@fuzdev/fuz_code/Code.svelte` for syntax highlighting.
+	 * Import path of the component for code blocks, which receives `lang` and `content`. When
+	 * omitted, they compile to `<pre><code>`. Set it to `@fuzdev/fuz_code/Code.svelte` for
+	 * syntax highlighting. Its filename can't match another component's (see
+	 * `MdzToSvelteOptions`).
 	 */
 	codeblock_component_import?: string;
 
 	/**
-	 * How to handle errors during mdz parsing or rendering.
+	 * What to do when an `Mdz`'s content fails to compile: `throw` fails the build, and `log`
+	 * leaves that `Mdz` for the runtime. A Svelte syntax error in the file always throws.
 	 *
-	 * @default 'throw' in CI, 'log' otherwise
+	 * @default 'throw' when the `CI` environment variable is `'true'`, 'log' otherwise
 	 */
 	on_error?: 'log' | 'throw';
 }
@@ -116,10 +115,10 @@ export interface SveltePreprocessMdzOptions {
 const PRECOMPILED_NAME = 'MdzPrecompiled';
 
 /**
- * Creates a Svelte preprocessor that compiles static `Mdz` content at build time.
+ * Creates a Svelte preprocessor that compiles static `Mdz` content.
  *
- * @param options - configuration for component/element resolution and file filtering
- * @returns a Svelte `PreprocessorGroup` for a `preprocess` option, like `sveltekit({preprocess})` in `vite.config.ts`
+ * @returns a `PreprocessorGroup` for a `preprocess` option, like `sveltekit({preprocess})` in
+ *   `vite.config.ts`
  */
 export const svelte_preprocess_mdz = (
 	options: SveltePreprocessMdzOptions = {}
@@ -223,9 +222,9 @@ interface MdzTransformation {
 	end: number;
 	replacement: string;
 	required_imports: Map<string, PreprocessImportInfo>;
-	/** Const binding names that were resolved to produce this transformation. */
+	/** The names of the `const` bindings that `replacement` was resolved from. */
 	consumed_bindings: Set<string>;
-	/** The original AST component node, used to skip during dead code analysis. */
+	/** The `Mdz` node being replaced, skipped when looking for references that remain. */
 	component_node: AST.Component;
 }
 
@@ -248,10 +247,7 @@ interface FindMdzUsagesContext {
 	codeblock_component_import: string | undefined;
 }
 
-/**
- * Checks if `MdzPrecompiled` is already imported from a different source.
- * If so, the preprocessor bails to avoid name collisions.
- */
+/** Whether the file imports something else as `MdzPrecompiled`, in which case it's left alone. */
 const has_name_collision = (ast: AST.Root, compiled_component_import: string): boolean => {
 	for (const script of [ast.instance, ast.module]) {
 		if (!script) continue;
@@ -268,16 +264,10 @@ const has_name_collision = (ast: AST.Root, compiled_component_import: string): b
 	return false;
 };
 
-/**
- * Collects identifiers from an expression that resolved through bindings.
- * Only collects top-level Identifier nodes that appear in the bindings map.
- *
- * TODO: support transitive dead const removal — currently only directly-consumed
- * bindings (identifiers in the expression AST) are tracked. Transitive dependencies
- * (e.g., `const a = 'x'; const b = a; content={b}` — `a` is not removed) are not
- * traced. After removing a dead const, re-check whether identifiers in its
- * initializer became dead too.
- */
+/** Collects the names of the static bindings that an attribute's value was resolved from. */
+// TODO support transitive dead const removal: with `const a = 'x'; const b = a;` and
+// `content={b}`, `b` is removed but `a` is not. After removing a const, re-check
+// whether the identifiers in its initializer became dead too.
 const collect_consumed_bindings = (
 	value: AST.Attribute['value'],
 	bindings: ReadonlyMap<string, string>
@@ -304,10 +294,8 @@ const collect_consumed_bindings = (
 };
 
 /**
- * Reads a static boolean attribute value, from a bare attribute or a boolean
- * literal expression.
- *
- * @returns the boolean, or `null` when the value isn't known at build time
+ * Reads a boolean attribute, bare or given as a literal. Returns `null` when the value isn't
+ * known at build time.
  */
 const extract_static_boolean = (value: AST.Attribute['value']): boolean | null => {
 	if (value === true) return true;
@@ -319,10 +307,8 @@ const extract_static_boolean = (value: AST.Attribute['value']): boolean | null =
 };
 
 /**
- * Parse a static mdz string and render it to Svelte markup. Returns `null` to
- * leave the usage for the runtime — either the content raised a parse error
- * (reported via `on_error`) or it contains unconfigured tags (which the
- * precompiler emits nothing for; the runtime renders the fallback chrome).
+ * Parses and renders a static mdz string. Returns `null` to leave the usage for the runtime,
+ * when it fails (reported through `on_error`) or has an unconfigured tag.
  */
 const render_static_mdz = (
 	content: string,
@@ -347,10 +333,7 @@ const render_static_mdz = (
 	return result.has_unconfigured_tags ? null : result;
 };
 
-/**
- * Walks the AST to find `Mdz` component usages with static `content` props
- * and generates transformations to replace them with `MdzPrecompiled` children.
- */
+/** Finds the `Mdz` usages in the template that can be compiled, with the replacement for each. */
 const find_mdz_usages = (
 	ast: AST.Root,
 	mdz_names: Map<string, ResolvedComponentImport>,
@@ -488,11 +471,10 @@ const find_mdz_usages = (
 };
 
 /**
- * Removes dead `const` bindings from the instance script that were consumed
- * by transformations and are no longer referenced anywhere else in the file.
+ * Removes the `const`s that the transformations resolved and that nothing else references.
  *
- * Only handles single-declarator `const` statements. Skips `const a = 'x', b = 'y'`
- * and module script variables (which could be exported/imported by other files).
+ * Leaves a statement with several declarators (`const a = 'x', b = 'y'`), and anything in the
+ * module script, which could be exported.
  */
 const remove_dead_const_bindings = (
 	s: MagicString,
@@ -559,10 +541,8 @@ const remove_dead_const_bindings = (
 };
 
 /**
- * Builds the replacement string for a transformed `Mdz` component.
- *
- * Reconstructs the opening tag as `<MdzPrecompiled` with all attributes except `content`,
- * using source text slicing to preserve exact formatting and dynamic expressions.
+ * Builds the `MdzPrecompiled` that replaces an `Mdz`. Attributes other than `exclude_attrs` are
+ * copied from the source verbatim.
  */
 const build_replacement = (
 	node: AST.Component,
@@ -570,7 +550,6 @@ const build_replacement = (
 	children_markup: string,
 	source: string
 ): string => {
-	// Collect source ranges of all attributes except excluded ones (content, base when resolved)
 	const other_attr_ranges: Array<{ start: number; end: number }> = [];
 	for (const attr of node.attributes) {
 		if (exclude_attrs.has(attr as AST.Attribute)) continue;
@@ -587,9 +566,8 @@ const build_replacement = (
 	return `${opening}${children_markup}</${PRECOMPILED_NAME}>`;
 };
 
-/** Result of import removability analysis for a single `Mdz` name. */
+/** How to remove one unused `Mdz` import. */
 interface ImportRemovalAction {
-	/** The import declaration node. */
 	node: PositionedImportDeclaration;
 	/** 'full' removes the entire declaration; 'partial' removes only the `Mdz` specifier. */
 	kind: 'full' | 'partial';
@@ -598,14 +576,9 @@ interface ImportRemovalAction {
 }
 
 /**
- * Determines which `Mdz` import declarations can be safely removed or trimmed.
- *
- * An import is removable when:
- * 1. All template usages of that name were successfully transformed.
- * 2. The identifier is not referenced elsewhere in script or template expressions.
- *
- * For multi-specifier imports, only the `Mdz` specifier is removed (partial removal).
- * For single-specifier imports, the entire declaration is removed.
+ * Finds the `Mdz` imports to remove: those whose template usages were all transformed and that
+ * nothing else references. When the declaration imports other names, only the `Mdz` specifier
+ * goes.
  */
 const find_removable_mdz_imports = (
 	ast: AST.Root,
@@ -656,18 +629,12 @@ const find_removable_mdz_imports = (
 };
 
 /**
- * Manages import additions and removals.
+ * Adds the imports that the transformations need, unless the instance script already imports
+ * the name, and removes the unused `Mdz` ones.
  *
- * Adds the `MdzPrecompiled` import and other required imports (injected code/codeblock
- * components, resolve).
- * Removes `Mdz` import declarations that are no longer referenced.
- *
- * Handles both full removal (single-specifier imports) and partial removal
- * (multi-specifier imports where only the `Mdz` specifier is removed).
- *
- * To avoid MagicString boundary conflicts when the insertion position falls inside
- * a removal range, one removable `Mdz` import is overwritten with the `MdzPrecompiled`
- * import line instead of using separate remove + appendLeft.
+ * An insertion inside a removed range conflicts in `MagicString`. So one removed `Mdz` import
+ * is overwritten with the `MdzPrecompiled` line, and new imports next to a trimmed one are
+ * written as part of that edit.
  */
 const manage_imports = (
 	s: MagicString,
@@ -702,8 +669,8 @@ const manage_imports = (
 	}
 
 	if (!script) {
-		// No instance script — removable_imports won't apply (imports are in module script if any)
-		// Just add all required imports
+		// No instance script — add one with the required imports. Any `Mdz` import is
+		// in the module script
 		const lines = generate_import_lines(required);
 		if (ast.module) {
 			s.appendLeft(ast.module.end, `\n\n<script lang="ts">\n${lines}\n</script>`);
@@ -721,7 +688,7 @@ const manage_imports = (
 		return;
 	}
 
-	// Check existing imports to avoid duplicates — tracks both name AND source path
+	// Check existing imports to avoid duplicates, by local name only
 	const existing: Map<string, string> = new Map();
 	for (const node of script.content.body) {
 		if (node.type === 'ImportDeclaration') {

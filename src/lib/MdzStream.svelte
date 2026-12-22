@@ -1,3 +1,9 @@
+<!--
+@component
+Renders mdz as it streams in, from an `MdzStreamState` that the opcodes of an
+`MdzStreamParser` are applied to. The streaming counterpart of `Mdz`, with the same contexts.
+-->
+
 <script lang="ts">
 	import type { SvelteHTMLElements } from 'svelte/elements';
 
@@ -23,11 +29,11 @@
 		 */
 		inline?: boolean;
 		/**
-		 * Sets `white-space` on the wrapper. When omitted, whitespace collapses
-		 * like standard markdown — single newlines render as soft breaks.
-		 * Use `pre-line` to render every newline as a line break.
+		 * Sets `white-space` on the wrapper. When omitted, the wrapper inherits its value, so
+		 * newlines usually collapse to spaces. Use `pre-line` to render each as a line break.
 		 */
 		whitespace?: MdzWhitespace;
+		/** The path that relative links resolve against (see `mdz_base_context`). */
 		base?: string;
 	} = $props();
 

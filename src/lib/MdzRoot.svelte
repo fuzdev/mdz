@@ -1,3 +1,12 @@
+<!--
+@component
+Configures every `Mdz` and `MdzStream` inside it, by setting the contexts in
+`mdz_contexts.ts`. A prop left `undefined` falls back to an enclosing `MdzRoot`'s value. One
+that's set replaces that value: `components` and `elements` aren't merged.
+
+Precompiled content doesn't see it (see `svelte_preprocess_mdz`).
+-->
+
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 
@@ -22,10 +31,13 @@
 		codeblock,
 		children
 	}: {
+		/** The path that relative links resolve against (see `mdz_base_context`). */
 		base?: string;
 		components?: MdzComponents;
 		elements?: MdzElements;
+		/** Renders inline code, in place of `<code>`. */
 		code?: MdzCodeComponent;
+		/** Renders fenced code blocks, in place of `<pre><code>`. */
 		codeblock?: MdzCodeblockComponent;
 		children: Snippet;
 	} = $props();

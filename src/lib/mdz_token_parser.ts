@@ -1,8 +1,6 @@
 /**
- * mdz token parser — consumes a `MdzToken[]` stream to build the `MdzNode[]` AST.
- *
- * Phase 2 of the synchronous parsing pipeline behind `mdz_parse`.
- * Phase 1 (lexer) is in `mdz_lexer.ts`.
+ * The mdz token parser, the second phase of `mdz_parse`: builds the `MdzNode[]` tree from the
+ * tokens of `mdz_lexer.ts`.
  *
  * @module
  */
@@ -47,9 +45,8 @@ import {
 } from './mdz_lexer.ts';
 
 /**
- * Whether a token type ends the current inline context — the block-boundary
- * set shared by the delimiter-pair and link children loops (an unclosed
- * inline never swallows block structure).
+ * Whether a token type ends the current inline context. A delimiter pair or a link still open
+ * there is unclosed, so it never takes in a block.
  */
 const token_is_block_boundary = (type: MdzToken['type']): boolean =>
 	type === 'paragraph_break' ||
@@ -61,10 +58,7 @@ const token_is_block_boundary = (type: MdzToken['type']): boolean =>
 	type === 'blockquote_open' ||
 	type === 'table_open';
 
-/**
- * Builds an `MdzNode[]` tree from a lexed `MdzToken[]` stream.
- * Used by `mdz_parse`, which should be preferred for simple usage.
- */
+/** Builds an `MdzNode[]` tree from the tokens of `MdzLexer`. Use `mdz_parse` to parse text. */
 export class MdzTokenParser {
 	#tokens: Array<MdzToken>;
 	#index: number = 0;
@@ -74,9 +68,8 @@ export class MdzTokenParser {
 	}
 
 	/**
-	 * Rebind to a new token stream and rewind, so one parser instance can be
-	 * reused across inputs — the streaming table path reuses one across a row's
-	 * cells via `MdzTableCellParser`.
+	 * Moves to a new token stream, so that one parser can serve a table's cells (see
+	 * `MdzTableCellParser`).
 	 *
 	 * @nodocs
 	 */
@@ -90,9 +83,8 @@ export class MdzTokenParser {
 	}
 
 	/**
-	 * Parse the entire token stream as a single inline run — used for table
-	 * cells, whose tokens come from `MdzLexer.lex_table_cell`. Adjacent text
-	 * merges as it accumulates, matching `#parse_table_cell`.
+	 * Parses the whole token stream as one inline run, for the tokens of
+	 * `MdzLexer.lex_table_cell`.
 	 *
 	 * @nodocs
 	 */
@@ -106,10 +98,9 @@ export class MdzTokenParser {
 	}
 
 	/**
-	 * Parse a run of block-level tokens into nodes — the document root, or a
-	 * blockquote's contents (a quote's content is a mini-document, so both
-	 * share one loop). When `in_blockquote`, a `blockquote_close` token ends
-	 * the run; at the root the token stream's end does.
+	 * Parses block-level tokens into nodes, for the document or a blockquote's content, which
+	 * is a document of its own. The run ends with the tokens, or at a `blockquote_close` when
+	 * `in_blockquote`.
 	 */
 	#parse_block_stream(in_blockquote: boolean): Array<MdzNode> {
 		const nodes: Array<MdzNode> = [];
@@ -482,12 +473,8 @@ export class MdzTokenParser {
 	}
 
 	/**
-	 * Parse a delimiter-paired inline (the cursor is on a
-	 * `bold_open`/`italic_open`/`strikethrough_open` token) into its container
-	 * node, consuming through the matching close token. An opener whose close
-	 * token never arrives (block boundary or end of tokens first) degrades to
-	 * the literal delimiter text — the parse bodies are identical across the
-	 * three pairs, only the token/node types and delimiter text differ.
+	 * Parses a delimiter pair into its container node, from its open token through its close.
+	 * An opener whose close never comes becomes its literal text.
 	 */
 	#parse_delimiter_pair(
 		close_type: 'bold_close' | 'italic_close' | 'strikethrough_close',
@@ -637,9 +624,8 @@ export class MdzTokenParser {
 			}
 
 			// Skip whitespace-only paragraphs — ASCII whitespace only, matching
-			// the grammar's blank-line definition and the streaming parser's
-			// `has_non_whitespace_content` (Unicode whitespace like NBSP is
-			// content; `.trim()` here would silently drop it)
+			// the streaming parser (Unicode whitespace like NBSP is content;
+			// `.trim()` here would silently drop it)
 			const has_content = paragraph_children.some(
 				(n) => n.type !== 'Text' || has_non_whitespace(n.content)
 			);

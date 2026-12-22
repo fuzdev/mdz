@@ -8,15 +8,14 @@ import { getContext, setContext } from 'svelte';
 // TODO maybe remove `error_message`?
 
 /**
- * Wraps Svelte's `setContext` and `getContext` for better ergonomics.
- * When no value is set in the context,
- * `get` throws an error and `get_maybe` returns `undefined`.
- * If a `fallback` is provided, the `value` argument to `set` is optional
- * and `get_maybe` is omitted from the type.
+ * Creates a typed Svelte context: `get`, `get_maybe`, and `set` over a private key. When no
+ * value is set, `get` throws and `get_maybe` returns `undefined`. `null` counts as a value.
  *
- * Vendored from `@fuzdev/fuz_ui/context_helpers.ts` — fuz_ui sits above mdz
- * in the dependency graph, so mdz keeps its own copy for `mdz_contexts.ts`.
- * Consumers should import fuz_ui's.
+ * With a `fallback`, `get` calls it instead of throwing, `set` called with no argument stores
+ * its result, and `get_maybe` is omitted from the type.
+ *
+ * Vendored from `@fuzdev/fuz_ui/context_helpers.ts`, since fuz_ui sits above mdz in the
+ * dependency graph. Consumers should import fuz_ui's.
  *
  * @nodocs
  */

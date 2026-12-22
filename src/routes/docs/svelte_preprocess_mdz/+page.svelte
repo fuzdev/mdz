@@ -139,13 +139,15 @@ export default defineConfig({
 		<p>
 			The preprocessor reads <code>base</code>, resolves relative paths to absolute via
 			<code>mdz_resolve_relative_path()</code>, and emits the resolved <code>href</code> values.
-			<code>base</code> must be a static string literal — dynamic expressions cause the call to fall
-			back to runtime rendering.
+			<code>base</code> must resolve to a string at build time: a literal or a top-level
+			<code>const</code>, for example. Anything else, a ternary included, leaves the usage to
+			runtime rendering.
 		</p>
 		<p>
 			Without <code>base</code>, relative paths are kept as raw hrefs and the browser resolves them
-			against the current URL at click time. This is a preprocessor-only attribute; at runtime
-			<DeclarationLink name="Mdz" /> accepts a <code>base</code> prop with the same meaning.
+			against the current URL at click time. <DeclarationLink name="Mdz" /> takes the same
+			<code>base</code> at runtime. The preprocessor doesn't see the <code>base</code> of an
+			enclosing <DeclarationLink name="MdzRoot" />, so set it on the tag.
 		</p>
 	</TomeSection>
 
@@ -165,6 +167,7 @@ export default defineConfig({
 				the <code>inline</code> prop is dynamic, because it decides whether a lone paragraph is
 				unwrapped
 			</li>
+			<li>the <code>base</code> attribute doesn't resolve to a string at build time</li>
 			<li>
 				the <code>source_offsets</code> prop is set to anything but a literal <code>false</code>,
 				because precompiled markup carries no source offsets

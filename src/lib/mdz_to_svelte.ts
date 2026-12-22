@@ -1,9 +1,10 @@
 /**
- * Converts parsed `MdzNode` arrays to Svelte markup strings.
+ * Renders `MdzNode` trees to Svelte markup at build time, for `svelte_preprocess_mdz`.
  *
- * Used by the `svelte_preprocess_mdz` preprocessor to expand static `<Mdz content="...">` usages
- * into pre-rendered Svelte markup at build time. The output for each node type matches what
- * `MdzNodeView.svelte` renders at runtime, so precompiled and runtime rendering are identical.
+ * The markup renders what `MdzNodeView.svelte` does for the same configuration, and a change to
+ * one belongs in the other. They differ in what only the runtime can do: it contains a
+ * registered component that throws in an error boundary, and it shows a placeholder for an
+ * unregistered tag.
  *
  * @module
  */
@@ -22,18 +23,17 @@ import {
 	ALLOWED_ELEMENT_ATTRIBUTES
 } from './mdz_helpers.ts';
 
-// emits parsed attributes as Svelte markup, matching the file's `name={'...'}`
-// idiom for string attrs. Booleans emit as `name={true}`, not bare — a bare
-// attribute compiles to `name=""`, while the runtime views spread `true`, which
-// Svelte renders per attribute (`aria-hidden="true"`); the expression form
-// keeps precompiled and runtime output identical. Each entry gets a leading
-// space, so the result splices straight after the tag name.
 /**
- * A build-time component registry entry: an import path, or an import path
- * plus the attribute names passed as props (see `MdzComponentProps`).
+ * A build-time component registry entry: an import path, or an import path plus the attribute
+ * names passed as props (see `MdzComponentProps`).
  */
 export type MdzComponentImport = string | { path: string; props?: MdzComponentProps };
 
+/**
+ * Formats attributes as Svelte markup, each with a leading space. A `true` becomes
+ * `name={true}` rather than a bare name, which would compile to `name=""` where the runtime
+ * views spread `true`, and `aria-hidden` renders the two differently.
+ */
 const format_attributes = (entries: Array<[string, string | true]>): string => {
 	let out = '';
 	for (const [name, value] of entries) {
@@ -42,28 +42,28 @@ const format_attributes = (entries: Array<[string, string | true]>): string => {
 	return out;
 };
 
-/**
- * Result of converting `MdzNode` arrays to Svelte markup.
- */
 export interface MdzToSvelteResult {
-	/** Generated Svelte markup string. */
+	/** The Svelte markup. Unconfigured tags are missing from it (see `has_unconfigured_tags`). */
 	markup: string;
 
-	/** Required imports: `Map<local_name, {path, kind}>`. */
+	/** The imports that `markup` needs, by local name. */
 	imports: Map<string, { path: string; kind: 'default' | 'named' }>;
 
-	/** Whether content references unconfigured Component or Element tags. */
+	/**
+	 * Whether the nodes hold a tag that isn't in `components` or `elements`. Such a tag is
+	 * dropped with its children, so don't use `markup` when this is `true`.
+	 */
 	has_unconfigured_tags: boolean;
 }
 
-/** The whitespace the Svelte compiler trims and collapses in template text. */
+/** Whether a char is whitespace that the Svelte compiler trims and collapses in template text. */
 const is_template_whitespace = (char: string | undefined): boolean =>
 	char === ' ' || char === '\t' || char === '\r' || char === '\n';
 
 /**
- * Emits a whitespace run, as an expression when the Svelte compiler would
- * otherwise change it. Only a single space beside a sibling survives as
- * template text: fragment edges are trimmed, longer runs collapse.
+ * Emits a whitespace run, as an expression when the Svelte compiler would otherwise change it.
+ * Only a single space beside a sibling survives as template text: fragment edges are trimmed,
+ * and longer runs collapse.
  */
 const render_whitespace = (whitespace: string, has_sibling: boolean): string =>
 	whitespace === '' || (whitespace === ' ' && has_sibling)
@@ -71,14 +71,11 @@ const render_whitespace = (whitespace: string, has_sibling: boolean): string =>
 		: `{'${escape_js_string(whitespace)}'}`;
 
 /**
- * Emits text so it survives the Svelte compiler's whitespace handling, matching
- * the runtime views' `{text}` expressions. Interior whitespace needs no
- * protection, only the runs at the text's edges.
+ * Emits text so that it survives the Svelte compiler's whitespace handling, matching the
+ * runtime views' `{text}` expressions. Only the runs at the text's edges need protection.
  *
- * @param content - the raw text
  * @param has_prev - whether a sibling node precedes the text
  * @param has_next - whether a sibling node follows the text
- * @returns Svelte markup
  */
 const render_text = (content: string, has_prev: boolean, has_next: boolean): string => {
 	let start = 0;
@@ -93,64 +90,50 @@ const render_text = (content: string, has_prev: boolean, has_next: boolean): str
 	);
 };
 
-/** Derives an import's local identifier from a `.svelte` import path's basename. */
+/** An import's local name: the basename of its `.svelte` path. */
 const component_local_name = (import_path: string): string =>
 	import_path.slice(import_path.lastIndexOf('/') + 1).replace(/\.svelte$/, '');
 
-/**
- * Options for `mdz_to_svelte`.
- */
 export interface MdzToSvelteOptions {
 	/**
-	 * Component name to import mapping, mirroring the runtime `MdzComponents`
-	 * registry: a bare import path receives no attributes
-	 * (`{Note: '#lib/Note.svelte'}`), and the config form names the attributes
-	 * passed as props (`{Alert: {path: '#lib/Alert.svelte', props: ['status']}}`).
-	 * If content references a component not in this map, `has_unconfigured_tags` is set.
+	 * The components usable in the content, by tag name, like the runtime's `MdzComponents`. A
+	 * bare import path receives no attributes (`{Note: '#lib/Note.svelte'}`), and the config
+	 * form names those passed as props
+	 * (`{Alert: {path: '#lib/Alert.svelte', props: ['status']}}`).
 	 */
 	components: Record<string, MdzComponentImport>;
 
 	/**
-	 * Allowed HTML elements (e.g., `{aside: true, details: true}`).
-	 * Values are boolean placeholders for future per-element configuration,
-	 * mirroring the runtime `MdzElements` registry.
-	 * If content references an element not in this record, `has_unconfigured_tags` is set.
+	 * The HTML elements usable in the content, like the runtime's `MdzElements`. Only `true`
+	 * allows an element.
 	 */
 	elements: Record<string, boolean>;
 
 	/**
-	 * Base path for resolving relative links (e.g., `'/docs/usage/'`).
-	 * When provided, relative references (`./`, `../`) are resolved against it and,
-	 * like absolute references, passed through `resolve()` in its pathname form.
-	 * Trailing slash recommended.
+	 * The path that `./` and `../` links resolve against, like `/docs/usage/` (see
+	 * `mdz_base_context`). When omitted, their `href` is the reference as written.
 	 */
 	base?: string;
 
 	/**
-	 * Import path for the inline `code` component (receives `reference`).
-	 * When omitted, inline code renders as a plain `<code>` element — matching
-	 * `MdzNodeView.svelte`'s runtime default, so precompiled and runtime output
-	 * stay identical per configuration.
+	 * Import path of the component for inline code, which receives `reference`. When omitted,
+	 * inline code renders as `<code>`. Its filename can't match another component's (see
+	 * `codeblock_component_import`).
 	 */
 	code_component_import?: string;
 
 	/**
-	 * Import path for the codeblock component (receives `lang` and `content`).
-	 * When omitted, code blocks render as a plain `<pre><code>` element —
-	 * matching `MdzNodeView.svelte`'s runtime default.
+	 * Import path of the component for code blocks, which receives `lang` and `content`. When
+	 * omitted, they render as `<pre><code>`.
+	 *
+	 * The import is named after its file, so `Code.svelte` in two directories clash, whether they
+	 * are for code blocks, for inline code, or in `components`. One then silently replaces the
+	 * other.
 	 */
 	codeblock_component_import?: string;
 }
 
-/**
- * Converts an array of `MdzNode` to a Svelte markup string.
- *
- * Each node type produces output matching what `MdzNodeView.svelte` renders at runtime.
- * Collects required imports and flags unconfigured component/element references.
- *
- * @param nodes - parsed mdz nodes to render
- * @param options - rendering configuration matching the runtime context surface
- */
+/** Renders `MdzNode`s to Svelte markup, along with the imports it needs. */
 export const mdz_to_svelte = (
 	nodes: Array<MdzNode>,
 	options: MdzToSvelteOptions
@@ -247,10 +230,7 @@ export const mdz_to_svelte = (
 					}
 					return `<tr>${cells}</tr>`;
 				};
-				// by grammar the header row is always first (and the only one) —
-				// read it by index and skip it in the body, mirroring the node
-				// views (a `.filter()` pair re-partitions every row; see
-				// `MdzNodeView.svelte`'s "Table rendering de-quadratified" note)
+				// by grammar the header row is always first, and the only one
 				let out = '<table>';
 				const header_row = node.children[0]?.header ? node.children[0] : undefined;
 				if (header_row) out += '<thead>' + render_row(header_row, 'th') + '</thead>';

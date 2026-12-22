@@ -1,3 +1,13 @@
+<!--
+@component
+Renders mdz, from either `content` or the `nodes` of an earlier `mdz_parse`. Passing both or
+neither throws in dev. Rest props go on the wrapper element.
+
+An unregistered tag shows as inert text around its content. Set the components, elements, and
+code renderers with `MdzRoot`, or with the contexts in `mdz_contexts.ts`. For content that
+streams in, use `MdzStream`.
+-->
+
 <script lang="ts">
 	import type { SvelteHTMLElements } from 'svelte/elements';
 	import { DEV } from 'esm-env';
@@ -21,55 +31,34 @@
 		...rest
 	}: (SvelteHTMLElements['div'] | SvelteHTMLElements['span']) & {
 		/**
-		 * Renders a `span` wrapper and unwraps a lone paragraph so the content
-		 * can sit inside other text. Multiple blocks still render as blocks.
+		 * Renders a `span` wrapper and unwraps a lone paragraph, so the content can sit inside
+		 * other text. Multiple blocks still render as blocks.
 		 */
 		inline?: boolean;
 		/**
-		 * Sets `white-space` on the wrapper. When omitted, whitespace collapses
-		 * like standard markdown — single newlines render as soft breaks.
-		 * Use `pre-line` to render every newline as a line break.
+		 * Sets `white-space` on the wrapper. When omitted, the wrapper inherits its value, so
+		 * newlines usually collapse to spaces. Use `pre-line` to render each as a line break.
 		 */
 		whitespace?: MdzWhitespace;
+		/** The path that relative links resolve against (see `mdz_base_context`). */
 		base?: string;
 		/**
-		 * Puts each node's source offsets on the elements rendered for it, as
-		 * `data-mdz-start` and `data-mdz-end`, so a consumer can map rendered
-		 * output back to the source: scroll sync with an editor, marking the
-		 * block under its caret, click-to-source, or matching a rendered link
-		 * to its `MdzNode` by offset rather than document order.
+		 * Puts each node's `start` and `end` on the element rendered for it, as
+		 * `data-mdz-start` and `data-mdz-end`, to map the output back to the source for editor
+		 * scroll sync or click-to-source. They index `content`, or the string that `nodes` was
+		 * parsed from.
 		 *
-		 * The values are the node's `start` and `end` (exclusive) — string
-		 * indices into `content`, or into the string `nodes` was parsed from.
-		 * Every element mdz renders for a node carries them: blocks (`p`,
-		 * headings, `ul`/`ol`, `li`, `blockquote`, `table`, `tr`, `th`/`td`,
-		 * `hr`, a codeblock's `pre`), inline formatting (`strong`, `em`, `s`,
-		 * `code`), every rendered link's `a` (markdown links and auto-linked
-		 * URLs and paths alike), and registered HTML elements. Nothing carries
-		 * them where mdz renders no element for a node: text, a link whose
-		 * reference fails the safety check (it renders as its text), padding
-		 * cells, placeholders for unregistered tags, and the paragraph `inline`
-		 * unwraps. Elements nest, so an
-		 * element can share its `start` with a descendant's (a paragraph and
-		 * its first link) — match by element and both offsets.
-		 *
-		 * Injected `code` and `codeblock` components receive the offsets as
-		 * props (`MdzSourceOffsetProps`), which one that spreads rest props
-		 * onto its root element carries — on whatever root it renders, so an
-		 * injected `code` that renders a link puts a `Code` node's offsets on an
-		 * `a`; registered content components don't
-		 * (their props are what they register), though the content inside
-		 * them carries its own. The switch isn't inherited — a nested `Mdz`
-		 * has its own. Precompiled static content (`svelte_preprocess_mdz`)
-		 * renders at runtime when this is set, and `MdzStream` has no
-		 * offsets to offer. Off, the output is unchanged.
+		 * Elements nest and can share a `start`, like a paragraph and its first link, so match
+		 * by element and both offsets. Text has none, and neither does the placeholder of an
+		 * unregistered tag. Registered components get none, injected `code` and `codeblock`
+		 * components get them as props (`MdzSourceOffsetProps`), and a nested `Mdz` needs its
+		 * own switch.
 		 *
 		 * @default false
 		 */
 		source_offsets?: boolean;
-	} & // pass `content` to parse at render, or `nodes` to render a pre-parsed
-		// tree (e.g. one parsed once and rendered in several places) and skip
-		// `mdz_parse` entirely
+	} & // exactly one of `content`, parsed at render, or `nodes`, a tree that's
+		// already parsed
 		(
 			{ content: string; nodes?: undefined } | { content?: undefined; nodes: Array<MdzNode> }
 		) = $props();
