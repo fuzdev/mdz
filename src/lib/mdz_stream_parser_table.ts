@@ -1,15 +1,12 @@
 /**
  * Table handlers for the streaming mdz parser.
  *
- * A table is recognized at a column-0 pipe row whose next line is a valid
- * delimiter row with a matching column count — a bounded one-line lookahead:
- * the header row holds (`need_more`) until its delimiter line arrives, then the
- * whole header emits at once. Body rows then stream one per line. Because a row
- * is always fully buffered before it emits (no within-row streaming), each
- * cell's inline content is parsed with the sync reference (`MdzTableCellParser`,
- * one `MdzLexer`/`MdzTokenParser` shared across the whole table's cells,
- * rebound per row) and replayed as opcodes — guaranteeing sync↔stream parity
- * by construction.
+ * A pipe row opens a table only when the next line is a delimiter row with as many columns, so the
+ * row is held until that line is complete. Body rows are then emitted one at a time, each once its
+ * line is complete.
+ *
+ * The sync parser parses the content of each cell (see `MdzTableCellParser`), and the resulting
+ * nodes are replayed as opcodes. That is what makes both parsers agree on cells.
  *
  * @module
  */
@@ -37,11 +34,8 @@ import {
 } from './mdz_stream_parser_state.ts';
 
 /**
- * Try to open a table at a column-0 pipe row. Returns `need_more` until both
- * the header line and its delimiter line are buffered (or, in forced mode,
- * resolvable), `not_match` when the two lines aren't a valid header+delimiter
- * pair, and `consumed` once the table opens (closing any open paragraph first,
- * emitting the header row, and leaving `state.pos` at the first body line).
+ * Try to open a table at a column-0 pipe row, which interrupts an open paragraph. Emits the header
+ * row and consumes the delimiter row.
  *
  * @nodocs
  */
@@ -89,11 +83,8 @@ export const try_table_start = (state: MdzStreamParserState, forced: boolean): T
 };
 
 /**
- * Process the line at `state.pos` while a table is open: emit it as a body row,
- * or close the table when it isn't a valid pipe row. Returns false (need more
- * input) only when a pipe-row line is started but not yet complete. A non-pipe
- * line (including a blank line) ends the table and is left for normal
- * processing.
+ * Process the line at `pos` while a table is open. A pipe row is emitted as a body row. Any other
+ * line closes the table and is left for the main loop. Returns `false` to hold.
  *
  * @nodocs
  */
@@ -141,13 +132,11 @@ export const process_table_line = (state: MdzStreamParserState, forced: boolean)
 };
 
 /**
- * Process body rows of an in-item table. Unlike the top-level path this keeps
- * `state.pos` on the newline that ends each row — a row boundary the buffer
- * never compacts past, since it's the active cursor. So when a dedent (to the
- * item's `marker_indent` or shallower), a blank line, or a non-pipe line ends
- * the table, `close_table` leaves the cursor on that newline and the list's
- * newline handler re-classifies the following line — the same control-return
- * shape as the in-item codeblock, robust across chunk boundaries.
+ * The counterpart of `process_table_line` for a table in a list item. A line that isn't indented
+ * past the item's marker ends the table too.
+ *
+ * Here `pos` stays on the newline before the next row. When the table closes, `process_list_line`
+ * starts from that newline and classifies the line that ended it.
  */
 const process_table_line_in_item = (
 	state: MdzStreamParserState,
@@ -197,11 +186,7 @@ const process_table_line_in_item = (
 	return true;
 };
 
-/**
- * Close the open table.
- *
- * @nodocs
- */
+/** @nodocs */
 export const close_table = (state: MdzStreamParserState): void => {
 	if (!state.table) return;
 	const { item_indent } = state.table;
@@ -218,7 +203,7 @@ export const close_table = (state: MdzStreamParserState): void => {
 	// the list. No skip_blank_lines — the list owns blank-line containment.
 };
 
-/** A recognized in-item table head: the header row's cells + the delimiter alignment. */
+/** The header and delimiter rows matched by `match_table_in_item_head`. Positions are local. */
 export interface TableInItemHead {
 	header_cells: Array<{ start: number; end: number }>;
 	header_end: number;
@@ -227,12 +212,12 @@ export interface TableInItemHead {
 }
 
 /**
- * Recognize a table opening as a block child of a list item: a pipe row at
- * `header_first` (the line's indent already skipped) whose next line is a
- * delimiter row, both indented past `marker_indent` (so both stay inside the
- * item). Returns the parsed head, `'pending'` when the two-line lookahead isn't
- * fully buffered, or `null` when it isn't a table.
+ * Match the header and delimiter rows of a table in a list item. Returns `'pending'` while the
+ * delimiter line isn't complete, and `null` when there is no table.
  *
+ * @param header_first - local position of the header row, past its indent
+ * @param marker_indent - the item's marker indent, which the delimiter row must be indented past.
+ *   The caller has checked the header row
  * @nodocs
  */
 export const match_table_in_item_head = (
@@ -262,10 +247,11 @@ export const match_table_in_item_head = (
 };
 
 /**
- * Open a table as a block child of a list item at `marker_indent`, given a
- * `head` from `match_table_in_item_head`. Emits the `Table` open + header row
- * and enters table mode (with `item_indent`), leaving `state.pos` at the first
- * body line. The caller closes the item's run and pops to the attach level first.
+ * Open the table matched by `match_table_in_item_head`, and emit its header row. The caller closes
+ * the item's inline run and any deeper levels first.
+ *
+ * This leaves `pos` on the newline after the delimiter row, where `process_table_line_in_item`
+ * starts, or at the end of the input.
  *
  * @nodocs
  */
@@ -344,8 +330,7 @@ const emit_table_cell = (
 };
 
 /**
- * Replay sync-parsed inline nodes as opcodes. Cell content is inline-only;
- * positions are local to `state.buffer` and lifted to global via `offset`.
+ * Replays a cell's parsed nodes as opcodes, with their positions converted to global offsets.
  */
 const emit_inline_nodes = (state: MdzStreamParserState, nodes: Array<MdzNode>): void => {
 	for (const node of nodes) {
@@ -408,6 +393,7 @@ const emit_inline_nodes = (state: MdzStreamParserState, nodes: Array<MdzNode>): 
 					node_type: node.type,
 					start: s,
 					name: node.name,
+					// TODO convert the attributes' positions too, they're still local
 					attributes: node.attributes
 				});
 				push_stack_entry(state, id, node.type, s, '', node.name);

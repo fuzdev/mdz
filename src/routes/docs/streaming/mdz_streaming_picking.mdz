@@ -4,4 +4,4 @@ Use **path 1** when the content is fixed at write time or arrives from a synchro
 
 Use **path 2** when you need custom wrapping markup but still parse all-at-once.
 
-Use **path 3** when chunks arrive over time. The output tree is identical to path 1/2 for the same final input, outside the documented adversarial cases (see below).
+Use **path 3** when chunks arrive over time. The output tree is identical to path 1/2 for the same final input, outside the documented divergences (see below).

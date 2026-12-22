@@ -124,7 +124,7 @@ describe('parser scan work is sub-quadratic (deterministic)', () => {
 		);
 	});
 
-	test('streaming: mismatched tags (open_tag_counts O(1) bail)', () => {
+	test('streaming: mismatched tags', () => {
 		assert_subquadratic(
 			'mismatched tags',
 			[1000, 2000, 4000].map((n) =>

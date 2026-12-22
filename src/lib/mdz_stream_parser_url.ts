@@ -1,14 +1,9 @@
 /**
- * Auto-URL and auto-path handlers (text-first scanning) for the streaming
- * mdz parser. Operates in two phases:
+ * Auto-link handlers for the streaming mdz parser. A URL or path streams as plain text while it's
+ * scanned (see `PendingUrl`), and a `wrap` turns that text into a link once its end is found.
  *
- *  1. Speculative prefix matching: chars stream as visible text while we
- *     verify a `https://` / `http://` prefix.
- *  2. Confirmed mode: chars stream as text and on terminator a `wrap`
- *     opcode retroactively wraps the text node in a Link.
- *
- * Relative paths (`./...`, `../...`) skip phase 1 — their prefix is validated
- * by hold (require enough lookahead).
+ * One that was still held when the input ended needs no scanning state. The `*_forced` handlers
+ * emit it as a `Link` with an `open` and a `close`.
  *
  * @module
  */
@@ -48,9 +43,7 @@ const HTTPS_PREFIX = 'https://';
 const HTTP_PREFIX = 'http://';
 
 /**
- * Forced-mode URL detection: the full prefix must be in the buffer.
- * Used at EOF when speculative prefix matching isn't needed.
- * Scheme match is case-insensitive (RFC 3986).
+ * Try to parse a whole URL at `pos` once the input has ended.
  *
  * @nodocs
  */
@@ -107,8 +100,7 @@ export const try_auto_path_relative = (state: MdzStreamParserState, forced = fal
 };
 
 /**
- * Start confirmed text-first mode for paths. Prefix already validated by hold.
- * Flushes prior text, resets active_text_id, sets pending_url with confirmed=true.
+ * Start scanning a path whose prefix has already been checked. This consumes nothing.
  *
  * @nodocs
  */
@@ -133,9 +125,7 @@ export const start_pending_url = (
 };
 
 /**
- * Start speculative text-first mode for URL prefixes.
- * Chars stream as visible text while we verify `https://` or `http://`.
- * Cancels if prefix doesn't match (text stays as plain text).
+ * Start scanning what may be a URL, at its `h`. This consumes nothing.
  *
  * @nodocs
  */
@@ -155,12 +145,8 @@ export const start_speculative_url = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Speculative URL prefix matching. Checks each char against viable prefixes,
- * streaming as text. Confirms on full match, cancels on mismatch.
- *
- * Scheme letters (`h`, `t`, `p`, `s`) are matched case-insensitively (RFC 3986);
- * the `:` and `//` portion remains literal. Original casing is preserved in
- * the emitted reference.
+ * Match one more char of `http://` or `https://`, or stop the scan at a mismatch, which leaves the
+ * text plain. The scheme matches in any case, and the reference keeps the case it had.
  *
  * @nodocs
  */
@@ -207,10 +193,8 @@ export const process_url_prefix = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Process URL/path chars in text-first mode. Scans path chars,
- * accumulates as visible text. Terminates on space/newline/non-path-char —
- * or, for a path opened by `(`, on the `)` matching that opener — and emits
- * a `wrap` opcode.
+ * Scan more of the pending URL or path. The first char that can't be part of it completes the link
+ * and isn't consumed. When `forced`, so does the end of the buffer.
  *
  * @nodocs
  */
@@ -252,37 +236,29 @@ export const process_url_content = (state: MdzStreamParserState, forced: boolean
 	}
 };
 
-// the char at the parse position, or `-1` at the end of the buffer
+/** The char code at `pos`, or `-1` at the end of the buffer. */
 const char_after_pos = (state: MdzStreamParserState): number =>
 	state.pos < state.buffer.length ? state.buffer.charCodeAt(state.pos) : -1;
 
 /**
- * Resolve the open spans whose first closer candidate an auto-link swallowed,
- * the way the one-shot parse does. The lexer pairs each `**`/`~~`/`_` opener
- * with the first occurrence of its delimiter after it
- * (`#tokenize_double_delimiter`, `#tokenize_italic`). Streaming resolves each
- * open span's earlier candidates as they arrive, so a delimiter inside the
- * link's reference is that first occurrence, and the lexer's outcome depends
- * on the span:
+ * Reverts the open emphasis spans whose closer turned out to be inside an auto-link. The lexer
+ * takes the first occurrence of a delimiter as the only candidate to close its span. When that one
+ * is inside the link, the span can't form, and the char after it decides what else is lost:
  *
- * - A candidate with a valid closing boundary pairs: the span's children lex
- *   bounded by it, the link overruns it, and the opener stays literal — as
- *   does every delimiter, tag, and code opener lexed inside the span (each
- *   bounded by the swallowed closer). Markdown links aren't bounded by an
- *   enclosing span, so Link frames survive.
- * - A candidate with a blocked closing boundary (`is_delimiter_outer_blocker`
- *   on the char after it) rejects only the opener — the span's content then
- *   lexes unbounded, so inner spans survive.
+ * - If it could have closed the span, the lexer has parsed the whole span on that assumption.
+ *   Everything opened inside is lost too, except links, which the lexer doesn't bound by the span
+ *   around them.
+ * - If the char after it blocks it (`is_delimiter_outer_blocker`), only the opener is lost.
  *
- * So: the lowest span in the current run that pairs inside the reference is
- * reverted along with every non-Link frame above it, and each span below it
- * with a blocked candidate is reverted alone (mid-stack, frames above it kept).
- * Called after the link's `wrap`/`close` is emitted, so a pending wrap never
- * outlives an enclosing revert.
+ * So the outermost span of the first kind reverts along with every frame above it but links. Each
+ * span of the second kind below that reverts alone.
  *
- * @param scanned - the scanned URL/path text, starting with `reference` and
- *   including any trimmed tail
- * @param after_scanned - the char code after `scanned`, or `-1` at end of input
+ * Call this after emitting the link, since its `wrap` can't come after the reverts
+ * (`MdzOpcodeRevert`).
+ *
+ * @param scanned - the scanned URL or path, which starts with `reference` and includes any trimmed
+ *   end
+ * @param after_scanned - the char code after `scanned`, or `-1` at the end of the input
  */
 const revert_spans_closed_inside = (
 	state: MdzStreamParserState,
@@ -325,8 +301,8 @@ const revert_spans_closed_inside = (
 };
 
 /**
- * Complete a pending URL: compute reference with trimmed punctuation,
- * emit a `wrap` opcode to retroactively wrap the text node in a Link.
+ * End the scan and wrap its text in a link, leaving out trailing punctuation. The text stays plain
+ * when nothing is left after `./`, `../`, or the scheme. Call `flush_text` first.
  *
  * @nodocs
  */
@@ -390,8 +366,8 @@ export const complete_pending_url = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Forced-mode auto-link: scan the full URL/path inline (no streaming needed
- * at EOF). Used when forced=true — the entire URL must be in the buffer.
+ * Parse a whole auto-link at `pos` once the input has ended. The counterpart of
+ * `process_url_content` and `complete_pending_url`.
  *
  * @nodocs
  */

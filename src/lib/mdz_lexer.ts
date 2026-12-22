@@ -363,7 +363,7 @@ export class MdzLexer {
 	 * Memoized `String#indexOf` over the text. Without the memo, a needle that never occurs
 	 * again is searched to the end of the text on every attempt, which is quadratic on input
 	 * dense in unclosed candidates, like `Vec<String>`-style generics searching for
-	 * `</String>`.
+	 * `</String>`. The streaming parser's twin is `memo_index_of`.
 	 */
 	#index_of(needle: string, from: number): number {
 		const memo = this.#search_memo.get(needle);
@@ -860,7 +860,7 @@ export class MdzLexer {
 	 * Tokenizes a whole list from its first marker, at column 0, with its nested lists and the
 	 * blocks in its items. Returns `false` with no side effects when the current line doesn't
 	 * open one: it has no marker, an empty one, or an ordered one other than `1.` that would
-	 * interrupt a paragraph.
+	 * interrupt a paragraph. The streaming parser's twin is `mdz_stream_parser_list.ts`.
 	 */
 	#tokenize_list(): boolean {
 		const first_marker = this.#match_list_marker(this.#index);
@@ -1033,7 +1033,8 @@ export class MdzLexer {
 
 	/**
 	 * Matches a list marker at `i`: `-`, or 1-9 digits and a `.`, then a space. The space can
-	 * be missing only when the rest of the line is blank, which makes the marker `empty`.
+	 * be missing only when the rest of the line is blank, which makes the marker `empty`. The
+	 * streaming parser's twin is `match_list_marker`.
 	 */
 	#match_list_marker(i: number): MdzListMarker | null {
 		const c = this.#text.charCodeAt(i);
@@ -2187,7 +2188,7 @@ export class MdzLexer {
 	/**
 	 * Whether the delimiter at `index` may open: not after a word char, or `_` for `_`, and not
 	 * before whitespace or the end of the text. Other delimiters don't block it, so `_~~x~~_`
-	 * nests.
+	 * nests. The streaming parser's twin is `can_open_delimiter`.
 	 */
 	#can_open_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
 		if (index > 0 && is_delimiter_outer_blocker(this.#text.charCodeAt(index - 1), delimiter)) {
@@ -2199,7 +2200,8 @@ export class MdzLexer {
 
 	/**
 	 * Whether the delimiter at `index` may close: not after whitespace, and not before a word
-	 * char, or `_` for `_`. The end of the text doesn't block it.
+	 * char, or `_` for `_`. The end of the text doesn't block it. The streaming parser's twin is
+	 * `can_close_delimiter`.
 	 */
 	#can_close_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
 		if (is_delimiter_inner_blocker(this.#text.charCodeAt(index - 1))) return false;

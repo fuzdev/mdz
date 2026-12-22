@@ -1130,9 +1130,8 @@ describe('MdzStreamParser fixture comparison', () => {
 	// denylist of fixtures that needed buffer context; optimistic italic
 	// (2026-06-10) and the `<`-at-buffer-end hold in `try_tag_open`
 	// emptied it. A fixture failing here is a regression, not a candidate
-	// for exclusion — the documented divergence classes (see
-	// `MdzStreamParser`) are about held tails at EOF and adversarial
-	// backtick chunking, none of which the fixture corpus exercises.
+	// for exclusion — the documented divergences (see `MdzStreamParser`)
+	// aren't exercised by the fixture corpus.
 
 	// -- Trailing newline trimming across take_opcodes() boundaries --
 	// The \n hold mechanism keeps a trailing \n in the buffer rather than flushing

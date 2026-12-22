@@ -91,7 +91,7 @@
 			</li>
 			<li>
 				<strong>Chunking doesn't change the result</strong> — the streamed tree matches the one-shot
-				parse (documented adversarial cases aside), and the parser never re-parses.
+				parse (documented divergences aside), and the parser never re-parses.
 			</li>
 			<li>
 				<strong>Predictable over permissive</strong> — false negatives over false positives:

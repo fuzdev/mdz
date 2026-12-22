@@ -70,7 +70,7 @@ describe('nested inline constructs are linear and stack-safe (Bug 5)', () => {
 });
 
 // Streaming held-candidate scans must stay linear under chunked feeds — the
-// `buffer_index_of` / `open_tag_counts` memos. Inputs are large enough
+// `buffer_index_of` memos. Inputs are large enough
 // (128KB, fed 64B at a time) that a reverted (quadratic) scan would time out
 // while the memoized scan stays in the low ms.
 describe('streaming held-candidate scans stay linear', () => {

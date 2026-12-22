@@ -1,35 +1,26 @@
 /**
- * Streaming opcode parser for mdz.
+ * The streaming parser for mdz. `MdzStreamParser` takes text in chunks and emits opcodes (see
+ * `mdz_opcodes.ts`) for a renderer to apply as they come. It renders ambiguous syntax
+ * optimistically, corrects a wrong guess with another opcode, and never parses again what it has
+ * emitted.
  *
- * Fed chunks of text (e.g., from LLM output), emits opcodes as rendering
- * instructions. Makes optimistic assumptions about ambiguous syntax and
- * emits `revert` opcodes to correct when wrong. Never re-parses —
- * corrections are bounded, explicit opcodes (`revert`, `wrap`, `trim_text`).
+ * The design follows ideas from [@pngwn.at](https://bsky.app/profile/pngwn.at/post/3mi527zntb22n):
+ * restrict the syntax so that streaming is tractable, render optimistically, and emit serializable
+ * opcodes that any renderer can consume.
  *
- * The design is derived from
- * [@pngwn.at](https://bsky.app/profile/pngwn.at/post/3mi527zntb22n)'s
- * ideas: restrict the syntax so streaming is tractable, render
- * optimistically and correct when wrong, emit serializable opcodes to avoid
- * re-parsing, and keep the opcodes target-agnostic so any renderer can
- * consume them. mdz diverges in one respect: the Svelte consumer
- * (`MdzStreamState`) does build a reactive tree from opcodes — the platform
- * dictates this — but mutations are fine-grained via `$state`, not diffed.
+ * This module holds the class, the loops that dispatch on the next character, and blockquotes,
+ * which run those loops on a nested state. The other handlers are in the `mdz_stream_parser_*.ts`
+ * modules, over the state in `mdz_stream_parser_state.ts`.
  *
- * The parser is split across sibling modules: this file holds the public
- * `MdzStreamParser` class and the `process_loop` / `process_inline`
- * orchestrators. Per-category handlers (block / inline / link / url / text)
- * live in `mdz_stream_parser_*.ts` as free functions taking the shared
- * `MdzStreamParserState` as first argument.
- *
- * Usage:
+ * @example
  * ```ts
  * const parser = new MdzStreamParser();
  * parser.feed('hello **bold');
- * const ops1 = parser.take_opcodes(); // open Paragraph, text "hello ", open Bold, text "bold"
+ * parser.take_opcodes(); // => open Paragraph, text "hello ", open Bold, text "bold"
  * parser.feed('** world');
- * const ops2 = parser.take_opcodes(); // close Bold, text " world"
+ * parser.take_opcodes(); // => close Bold, text " world"
  * parser.finish();
- * const ops3 = parser.take_opcodes(); // close Paragraph
+ * parser.take_opcodes(); // => close Paragraph
  * ```
  *
  * @module
@@ -117,94 +108,47 @@ import {
 import { consume_delimiter_as_text, consume_text_run } from './mdz_stream_parser_text.ts';
 
 /**
- * Streaming opcode parser for mdz content.
- * Feed chunks via `feed()`, retrieve opcodes via `take_opcodes()`, call `finish()` at end.
+ * An incremental mdz parser. Call `feed` with each chunk and `take_opcodes` to get what it
+ * produced. At the end of the input call `finish`, and then `take_opcodes` once more. An instance
+ * parses one stream: after `finish`, start again with a new parser and a new consumer.
  *
- * The opcode sequence is not deterministic across chunk boundaries — the same input
- * fed in different chunk sizes may produce different `text`/`append_text` splits and
- * different optimistic/revert sequences. The final tree (via `mdz_opcodes_to_nodes`)
- * matches the one-shot result: optimistic opens are corrected by `revert` opcodes
- * at the first failed closer, at run close (paragraph, heading, or list-item
- * run), or at EOF, and at EOF the delimiter-paired opens
- * (bold/italic/strikethrough) and inline-code candidates are gated on a closer
- * scan of the complete final buffer, so held tails parse like the one-shot
- * parse. The residual divergence classes are:
+ * How the input is chunked changes the opcodes: where text is split, and which spans open and
+ * revert. They usually build the tree that `mdz_parse` gives. These are the known kinds of
+ * exception, and the list may not be whole. Most come from having to decide before the rest of
+ * the input arrives.
  *
- * - **Backtick-adjacent chunking** — an inline-code candidate held across
- *   chunks can make its text-vs-code decision bounded by a wrongly-optimistic
- *   span (a bold, italic, or strikethrough opened before its failed closer
- *   was visible), where the one-shot parse greedy-rejects that span and scans
- *   unbounded — `` _`__` `` chunked at the italic stays flat text where
- *   one-shot parses the code span. Any emphasis delimiter can be the wedge
- *   (all three reject on a failed first closer); see `try_code`'s hold and
- *   `code_search_limit`.
- * - **Optimistic inline code unclosed at EOF** — a `` ` `` that opened
- *   optimistically consumes its tail as raw code text, so formatting and
- *   auto-links inside it never form (`x **b** z` and `(./a.md)` after an
- *   unclosed backtick stay flat where one-shot parses the bold and the link);
- *   the parser never re-parses, so the EOF revert can only flatten it to text.
- * - **A span crossing a markdown link's `]`** — the one-shot parse pairs a
- *   `**`/`_`/`~~` opener with the first occurrence of its delimiter even across
- *   a `[text](url)`'s bracket, because markdown links aren't bounded by an
- *   enclosing span. With the opener before the link and that occurrence in its
- *   display text, the link forms and the opener stays literal
- *   (`**x [a b** c](/u) y**`; also when the occurrence sits in an auto-link in
- *   the display text, `_x [a https://b_.c **d** e](/u) y_`); with the opener in
- *   the display text and the closer past `]`, a link that then fails re-lexes
- *   from `[` and the span forms (`[_]_`). Streaming decides the span before it
- *   knows whether the link completes, so it closes at the bracketed
- *   occurrence, or reverts the span with the failed link; mirroring the
- *   one-shot parse would need a hold to the link's `)` or a re-parse.
- * - **Link/tag opens at EOF** — `finish()` doesn't open links or tags, so a held
- *   tail containing complete `[text](url)` / `<Tag>…</Tag>` syntax parses flat.
- * - **Block elements interrupt optimistic inlines** — at column 0 a
- *   heading/HR/fence/list/blockquote line interrupts the open paragraph even when an
- *   optimistic inline container spans it (`**a\n# h\nb**` parses the heading
- *   here; the one-shot parse, knowing the closer exists, swallows the line as
- *   bold text). Inherent: the swallow is only correct when a closer eventually
- *   arrives, which streaming can't know — interrupting matches the one-shot
- *   parse on the no-closer flip side (`**a\n# h`) and renders blocks promptly.
- *
- * Lifecycle: one parser instance per stream — `feed()` any number of times,
- * `finish()` exactly once, then a final `take_opcodes()`. There is no
- * `reset()`; calling `feed()` or `finish()` after `finish()` is undefined.
- * To restart, construct a new parser (and a new consumer — see
- * `MdzStreamState`).
+ * - A block line inside a span that closes later: `**a\n# h\nb**`.
+ * - Link text that runs past the end of its heading or list item: `# [a\nb](/u)`.
+ * - Emphasis, links, and tags that overlap without nesting: `**[a** b](/u)`.
+ * - Link text holding brackets that aren't a link: `[[1]](/u)`.
+ * - Emphasis around a tag, inside a tag of the same name: `<b>_x <b>y</b> z_</b>`.
+ * - Spans and links after a backtick with no closer on its line.
+ * - Code that holds the delimiter of an unclosed span before it, in some chunkings.
+ * - A `[text](url)` link or a tag that is still held when the input ends, as in `| [x](/u) |`.
+ * - Links and tags after `MAX_INLINE_NESTING_DEPTH` unclosed tags.
+ * - A paragraph of only blank inline code. It's dropped when the code arrives whole.
  */
 export class MdzStreamParser {
 	#state: MdzStreamParserState = create_state();
 
 	/**
-	 * Feed a chunk of text to the parser.
-	 * Opcodes are accumulated and retrieved via `take_opcodes()`.
+	 * Parse the next chunk. The input can be split anywhere, and the end of a chunk can be held
+	 * until a later one decides what it is.
 	 */
 	feed(chunk: string): void {
 		feed_state(this.#state, chunk);
 	}
 
 	/**
-	 * Signal end of input. Resolves all pending state: closes open blocks,
-	 * reverts unclosed optimistic opens, trims trailing newlines.
-	 *
-	 * Trailing-newline trimming is handled in one place: `trim_trailing_newline()`
-	 * called at the top of `close_paragraph()` and `close_codeblock_at_eof()`,
-	 * before either function reverts its inner stack. The trim sees the
-	 * just-flushed text node's `last_text_id` (or a still-accumulated `\n`) and
-	 * emits a `trim_text` opcode. Revert opcodes only fire after.
-	 *
-	 * Optimistic-container revert is handled by `close_paragraph` and
-	 * `close_heading` (each reverts everything above its own block frame via
-	 * `revert_above`), so no separate revert pass is needed — optimistic
-	 * containers can only exist inside an open Paragraph or Heading (parser
-	 * invariant).
+	 * Signal the end of the input. This decides whatever was held, reverts unclosed spans, and
+	 * closes open blocks. The opcodes for that are in the next `take_opcodes`.
 	 */
 	finish(): void {
 		finish_state(this.#state);
 	}
 
 	/**
-	 * Drain and return all accumulated opcodes.
-	 * Destructive — empties the internal queue. The returned array is owned by the caller.
+	 * Take the opcodes produced since the last call. The parser keeps no reference to the array.
 	 */
 	take_opcodes(): Array<MdzOpcode> {
 		const ops = this.#state.opcodes;
@@ -240,8 +184,8 @@ const finish_state = (state: MdzStreamParserState): void => {
 	if (state.buffer.length > 0) {
 		process_loop(state, true);
 	}
-	// close an open top-level table — forced processing ends it at the last
-	// row, but an already-drained buffer (everything consumed) needs this net
+	// close an open table, top-level or in an item: a table that runs to the
+	// end of the input is still open here
 	if (state.table) {
 		close_table(state);
 	}
@@ -274,14 +218,7 @@ const finish_state = (state: MdzStreamParserState): void => {
 	close_all_list_levels(state);
 };
 
-// -- Blockquotes --
-// A quote's content is a mini-document behind the per-line prefix, parsed by
-// a nested parser state: the outer parser classifies each line's prefix
-// (line-bounded holds), strips one level, and feeds the remainder — including
-// each line's terminating newline — to the inner document, forwarding its
-// opcodes with positions remapped to source offsets. Deeper prefixes nest by
-// recursion (the inner parser opens its own quote), so the outer tracks at
-// most one quote. The id counter is shared, so ids pass through unmapped.
+// -- Blockquotes (see `MdzBlockquoteState`) --
 
 /**
  * Open a blockquote at `state.pos` (the validated prefix's first `>`).
@@ -331,11 +268,8 @@ const remap_range = (
 };
 
 /**
- * Drain the inner document's opcodes into the outer stream, remapping
- * positions from inner-document offsets to source offsets. Ids pass through
- * unmapped (the counter is shared). `append_text` always gains an explicit
- * remapped `end` — the implied extend-by-content-length is wrong across the
- * prefix gap at line boundaries — via per-node inner-end tracking.
+ * Drains the inner document's opcodes into this state's, with their `start` and `end` mapped to
+ * this state's offsets. An `append_text` always gets an explicit `end`.
  */
 const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 	const blockquote = state.blockquote!;
@@ -377,10 +311,8 @@ const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close the open blockquote: finish the inner document (its EOF — unclosed
- * fences and open structure inside resolve here, recursing through deeper
- * quotes), forward the final opcodes, sync the shared id counter back, and
- * close the Blockquote frame.
+ * Closes the open blockquote. The inner document finishes first, which closes whatever is open in
+ * it, and this state takes back the id count.
  */
 const finish_blockquote = (state: MdzStreamParserState): void => {
 	const blockquote = state.blockquote!;
@@ -394,10 +326,8 @@ const finish_blockquote = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Try to open a blockquote at a column-0 `>` — a valid prefix with
- * non-whitespace content after it on the same line (no empty start,
- * mirroring lists; the hold is line-bounded). Interrupts a current
- * paragraph, like every block construct.
+ * Tries to open a blockquote at a column-0 `>`, which interrupts an open paragraph. The line needs
+ * content after the prefix, so a bare `>` never opens one.
  */
 const try_blockquote_start = (state: MdzStreamParserState, forced: boolean): TryResult => {
 	const prefix = mdz_match_blockquote_prefix(state.buffer, state.pos, forced);
@@ -413,12 +343,9 @@ const try_blockquote_start = (state: MdzStreamParserState, forced: boolean): Try
 };
 
 /**
- * Process input while a quote is open: pass content through to the inner
- * document mid-line, and classify each following line's prefix at its
- * newline — continue (feed the held newline, strip one level), or end the
- * quote (blank line, missing or mis-positioned prefix, EOF). Returns false
- * when the buffer ends in an unresolved line and more input is needed; all
- * holds are line-bounded.
+ * Processes input while a quote is open. The rest of the current line goes to the inner document.
+ * At its newline, the next line continues the quote if it has a prefix, and otherwise ends it.
+ * Returns `false` to hold until that is known.
  */
 const process_blockquote = (state: MdzStreamParserState, forced: boolean): boolean => {
 	const blockquote = state.blockquote!;
@@ -489,17 +416,9 @@ const process_blockquote = (state: MdzStreamParserState, forced: boolean): boole
 // -- Processing loop --
 
 /**
- * Absorb the blank region at the current position: newlines and
- * whitespace-only lines. Runs while `skip_blank_lines` is set — at document
- * start, after block-element closes, and after paragraph breaks. Clears the
- * flag when a content line is reached (its leading whitespace stays in the
- * text); leaves it set when the buffer is consumed entirely, carrying the
- * absorb across chunks.
- *
- * Returns `false` when the buffer ends in an unresolved partial line
- * (whitespace so far — could still gain content) and more input is needed;
- * `state.pos` stays at the partial line's start. In forced mode a trailing
- * whitespace run is a blank line at EOF and is consumed.
+ * Drops newlines and whitespace-only lines, while `skip_blank_lines` is set. A line with content
+ * clears the flag, and its leading whitespace stays in the text. Returns `false` to hold when the
+ * buffer ends in a line that is only whitespace so far.
  */
 const skip_blank_region = (state: MdzStreamParserState, forced: boolean): boolean => {
 	while (state.pos < state.buffer.length) {
@@ -537,11 +456,7 @@ const skip_blank_region = (state: MdzStreamParserState, forced: boolean): boolea
 	return true; // consumed everything; flag stays set for the next chunk
 };
 
-/**
- * Core processing loop. When `forced` is false (normal streaming), returns
- * when more input is needed. When `forced` is true (EOF), treats buffer end
- * as content end and never waits for more input.
- */
+/** Parses as much of the buffer as can be decided, or all of it when `forced`. */
 const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 	while (state.pos < state.buffer.length) {
 		// absorb the blank region at start of input or after a block boundary
@@ -682,16 +597,11 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 // -- Inline processing --
 
 /**
- * Process one inline element. Returns false if more input is needed.
- * When `forced` is true (EOF processing), open decisions run against the
- * complete final buffer instead of waiting for more input: bold, italic,
- * and strikethrough open only when their confirmed closer is already
- * present, and an inline-code candidate degrades to literal text when its
- * closer isn't (at EOF it never can be). Link and tag opens are skipped
- * entirely — held `[text](url)` / `<Tag>` tails parse flat (an accepted
- * divergence; see the `MdzStreamParser` class TSDoc). All closing
- * constructs and auto-links still run.
- * Never returns false in forced mode.
+ * Processes one inline element, or returns `false` to hold, which it never does when `forced`.
+ *
+ * When `forced`, emphasis and code open only if their closer is in the buffer. A `[text](url)` link
+ * or a tag doesn't open at all, so one that was held to the end of the input stays text. Auto-links
+ * still open.
  */
 const process_inline = (state: MdzStreamParserState, forced: boolean): boolean => {
 	const char_code = state.buffer.charCodeAt(state.pos);

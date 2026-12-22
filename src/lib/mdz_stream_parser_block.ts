@@ -1,8 +1,5 @@
 /**
- * Block-element handlers for the streaming mdz parser.
- *
- * Each `try_*` returns `TryResult` so the orchestrator in
- * `mdz_stream_parser.ts` can fall through or wait for more input.
+ * Block handlers for the streaming mdz parser: headings, horizontal rules, and code blocks.
  *
  * @module
  */
@@ -93,8 +90,7 @@ export const try_heading = (state: MdzStreamParserState): TryResult => {
 };
 
 /**
- * Try to parse a horizontal rule at column 0.
- * When `forced` is true, treats buffer end as EOF (no more input coming).
+ * Try to parse a horizontal rule at column 0. Holds until the line ends.
  *
  * @nodocs
  */
@@ -145,13 +141,9 @@ export const try_hr = (state: MdzStreamParserState, forced = false): TryResult =
 };
 
 /**
- * Try to open a code block at column 0. A complete opener line is decisive —
- * raw mode is absolute, so fence-ness never depends on a closer arriving:
- * an unclosed fence consumes to EOF as content. Any open paragraph closes
- * first (fences interrupt paragraphs, matching the sync parser). The only
- * hold is the opener line itself; an opener cut off at EOF without its
- * newline stays text (the orchestrator treats `need_more` as text in forced
- * mode).
+ * Try to open a code block at column 0, which interrupts an open paragraph. The opener line decides
+ * alone: a fence that is never closed takes the rest of the input as content. An opener with no
+ * newline after it when the input ends stays text.
  *
  * @nodocs
  */
@@ -206,11 +198,9 @@ export const try_codeblock_open = (state: MdzStreamParserState): TryResult => {
 };
 
 /**
- * Emit codeblock content as `text` (first chunk) or `append_text` (subsequent
- * chunks), updating `cb.text_id` on first emit. `content_start` is the local
- * buffer position where the content slice began — only used to compute the
- * global byte offset for the first `text` opcode.
+ * Emit code block content, as a `text` the first time and an `append_text` after that.
  *
+ * @param content_start - local position where `content` begins
  * @nodocs
  */
 export const emit_codeblock_text = (
@@ -237,14 +227,8 @@ export const emit_codeblock_text = (
 };
 
 /**
- * Drain the remaining buffer as codeblock content at EOF, looking for a closing
- * fence whose terminator is EOF rather than `\n`. Matches the sync lexer's
- * `#match_fence`, which allows a fence at the end of the document.
- *
- * If a fence is found, the codeblock closes normally. Otherwise the remaining
- * buffer becomes content and `close_codeblock_at_eof` (in
- * `mdz_stream_parser_state.ts`) emits the plain close after process completes
- * (an unclosed fence consumes to EOF — never reverted).
+ * Process the rest of a code block once the input has ended. When a closer is found it closes the
+ * block. Otherwise everything left is content, and `close_codeblock_at_eof` closes it.
  *
  * @nodocs
  */
@@ -296,8 +280,9 @@ export const process_codeblock_forced = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Process bytes while in codeblock mode.
- * Returns true if processing should continue, false if more input needed.
+ * Process input in a top-level code block, emitting content until a closing fence. Returns `false`
+ * when it needs more input, and then holds a trailing newline and whatever after it could be a
+ * closer.
  *
  * @nodocs
  */
@@ -363,23 +348,15 @@ export const process_codeblock = (state: MdzStreamParserState): boolean => {
 };
 
 /**
- * Process buffered lines while inside an in-item code block
- * (`fence_indent > 0`). Operates on complete lines only — a partial line at
- * the buffer end holds until its newline arrives (line-bounded, like the
- * opener hold), keeping the per-line indent strip and closer probe
- * deterministic across chunk boundaries. Content lines strip
- * `min(fence_indent, line_indent)` and emit joined by `'\n'` separators
- * (first line bare, later lines prefixed), so emitted content never carries
- * the region's final newline — `close_codeblock_at_eof` therefore skips its
- * trailing-newline trim for in-item fences.
+ * Process input in a code block that belongs to a list item. It works on whole lines, stripping the
+ * fence's indent from each, and emits newlines between lines but not after the last. Returns
+ * `false` to hold, which it never does when `forced`.
  *
- * A closing fence — any indent <= the opener's, a run of >= the opener's
- * backticks, only whitespace to the line end — closes the block with `pos`
- * left at its terminating newline, so the list line classifier dispatches
- * what follows (mirroring the sync lexer's loop shape). In forced mode EOF
- * terminates closer and content lines.
+ * At a closing fence `pos` is left on the newline after it, so that `process_list_line` handles
+ * what follows.
  *
- * Returns `false` when more input is needed; never in forced mode.
+ * If the input ends in a line with nothing but the stripped indent, the content keeps the newline
+ * before that line, which `mdz_parse` trims.
  *
  * @nodocs
  */
@@ -440,15 +417,10 @@ export const process_codeblock_in_item = (
 };
 
 /**
- * Check if the buffer at current position has a codeblock closing fence —
- * a run of at least `backtick_count` backticks with only whitespace to end
- * of line. Returns the position after the fence (including trailing newline)
- * on success, `-1` when definitely not a fence, or `-2` when more input is
- * needed to decide.
+ * Match a closing fence at `pos`: at least `backtick_count` backticks, with only whitespace after
+ * them on the line.
  *
- * When `forced` is true, EOF after the fence counts as a valid terminator
- * (matches `mdz_parse`'s handling of code blocks at end of input).
- *
+ * @returns the position after the fence's line, `-1` when there is no fence, or `-2` to hold
  * @nodocs
  */
 export const match_codeblock_close = (

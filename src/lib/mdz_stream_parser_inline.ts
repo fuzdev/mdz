@@ -34,13 +34,10 @@ import { match_fence_opener, match_list_marker } from './mdz_stream_parser_list.
 import { consume_delimiter_as_text } from './mdz_stream_parser_text.ts';
 
 /**
- * Whether `buffer` contains a paragraph break — a newline followed (across
- * optional line whitespace) by another newline — anywhere in `[from, to)`,
- * both newlines inside the window. The streaming analogue of the lexer's
- * `#has_paragraph_break_between`; callers bound `to` to a found delimiter,
- * keeping the probe amortized (see `scan_closer_boundary`). A break can't
- * straddle `to`: the delimiter there is never whitespace, so a whitespace
- * run starting inside the window ends inside it.
+ * Whether a paragraph break lies in `[from, to)`: a newline, optional whitespace, and another
+ * newline. The twin of the lexer's `#has_paragraph_break_between`.
+ *
+ * @param to - the position of a char that isn't whitespace, so a break can't extend past it
  */
 const has_paragraph_break_between = (buffer: string, from: number, to: number): boolean => {
 	for (let i = from; i < to - 1; i++) {
@@ -59,9 +56,8 @@ const has_paragraph_break_between = (buffer: string, from: number, to: number): 
 };
 
 /**
- * The index of the first newline in `[from, to)`, or -1. Bounded where
- * `indexOf` isn't: an unbounded newline search from each candidate window
- * scans to the end of a long line, going quadratic over its candidates.
+ * The index of the first newline in `[from, to)`, or -1. An `indexOf` would scan to the end of the
+ * line for every candidate, which is quadratic on a long line of them.
  */
 const index_of_newline_before = (buffer: string, from: number, to: number): number => {
 	for (let i = from; i < to; i++) {
@@ -71,21 +67,16 @@ const index_of_newline_before = (buffer: string, from: number, to: number): numb
 };
 
 /**
- * Whether the current inline run ends anywhere in `[from, to)` — a paragraph
- * break, or (inside an open list) a line that classifies as list structure
- * rather than continuation: blank, at or above the deepest marker's indent,
- * a nesting marker (subject to the ordered interrupt guard, which makes a
- * deeper non-`1.` ordered marker continuation text), a fence opener line, or
- * a quote opener line.
- * The streaming counterpart of the sync lexer's `#max_search_index` run
- * bound: a closer candidate past a run boundary can never close.
+ * Whether the current inline run ends in `[from, to)`, so that a closer at `to` is out of reach.
+ * Outside a list, a paragraph break ends it. In a list, so does a line that isn't a continuation,
+ * such as one that starts an item, a fence, or a quote.
  *
- * Same amortization as the paragraph-break probe — callers bound `to` to a
- * found delimiter, so consecutive scans cover disjoint windows, and the
- * per-line classification reads only bounded prefixes. A line that can't yet
- * classify (cut off at the buffer end) reports no boundary: while streaming
- * the optimistic open it permits is corrected by the run-close revert, and
- * in forced mode the buffer is complete so every line classifies.
+ * A line cut off by the end of the buffer counts as no boundary. That can let a span open that
+ * shouldn't, and the end of the run reverts it. The same goes for a table in a list item, and for
+ * any block that interrupts a paragraph outside a list: neither is checked.
+ *
+ * @param to - the position of a delimiter. Looking no further than the first one keeps the scans
+ *   for successive openers from overlapping
  */
 const has_run_boundary_between = (
 	state: MdzStreamParserState,
@@ -135,21 +126,12 @@ const has_run_boundary_between = (
 // -- Emphasis delimiters (`**` bold, `_` italic, `~~` strikethrough) --
 
 /**
- * Whether the emphasis delimiter at the parse position may open — the
- * streaming analogue of the lexer's `#can_open_delimiter` plus its
- * first-candidate closer check. One rule for `**`, `_`, and `~~`:
+ * Whether the emphasis delimiter at `pos` may open a span. The twin of the lexer's
+ * `#can_open_delimiter`. The chars on each side decide first (`is_delimiter_outer_blocker`,
+ * `is_delimiter_inner_blocker`), and then `scan_closer_boundary`. When that is `'pending'` the span
+ * opens anyway, unless `forced`.
  *
- * - outer side: not after a word char (or, for the self-opaque `_`, another
- *   `_` — so runs like `__init__` stay literal)
- * - inner side: not before whitespace
- * - greedy first-closer check: a visible closer candidate that fails its own
- *   boundary rejects the open, matching the one-shot parse. No candidate in
- *   the buffer opens optimistically while streaming — the revert machinery
- *   corrects at the first failed closer or at run close — but at EOF
- *   (`forced`) nothing can ever close it, so the delimiter is literal.
- *
- * @returns `true` to open, `false` for literal text, `null` to hold — the
- *   char after the delimiter hasn't arrived (never in forced mode)
+ * @returns `null` to hold for the char after the delimiter
  */
 const can_open_delimiter = (
 	state: MdzStreamParserState,
@@ -171,9 +153,8 @@ const can_open_delimiter = (
 // -- Bold / strikethrough (doubled-delimiter inlines) --
 
 /**
- * Try to open a doubled-delimiter inline (`**` bold, `~~` strikethrough) —
- * the streaming analogue of the lexer's `#tokenize_double_delimiter`, under
- * the same boundary rule as `try_italic`.
+ * Open a `**` or `~~` span, or consume the delimiter as text when it can't open one. Returns
+ * `false` to hold. Call this only when no span of the same type is open.
  *
  * @nodocs
  */
@@ -209,8 +190,7 @@ export const try_double_delimiter = (
 // -- Italic (single-delimiter inline) --
 
 /**
- * Try to open an italic span (`_`) — the streaming analogue of the lexer's
- * `#tokenize_italic`.
+ * The `_` counterpart of `try_double_delimiter`.
  *
  * @nodocs
  */
@@ -239,14 +219,9 @@ export const try_italic = (state: MdzStreamParserState, forced = false): boolean
 // -- Delimiter close (bold/italic/strikethrough) --
 
 /**
- * Whether the delimiter at the parse position may close its open span — the
- * streaming analogue of the lexer's `#can_close_delimiter`: not after
- * whitespace, and not before a word char (or `_`, for the self-opaque `_` —
- * `_x__` never closes on the first `_` of a run).
- *
- * At end of buffer the outer boundary is treated as valid — only reachable in
- * forced mode, where end-of-input is a true boundary; while streaming,
- * `process_inline` holds the closer decision until the next char arrives.
+ * Whether the delimiter at `pos` may close its span. The twin of the lexer's
+ * `#can_close_delimiter`. The end of the buffer counts as a valid boundary, so before the input has
+ * ended, call this only once the next char is there.
  *
  * @nodocs
  */
@@ -260,11 +235,8 @@ export const check_close_boundary = (state: MdzStreamParserState, delimiter: str
 };
 
 /**
- * Close an open delimiter-paired container (`Bold`, `Italic`, `Strikethrough`)
- * at the given stack index, consuming the closing delimiter — read from the
- * entry, so `**`/`~~` advance two chars and `_` one. The caller in
- * `process_inline` already located the open via `find_open`, so we trust the
- * index rather than re-walking the stack.
+ * Close the emphasis span at `stack_idx` with the delimiter at `pos`, reverting any span still open
+ * inside it. A span with nothing in it, like `****`, becomes text.
  *
  * @nodocs
  */
@@ -294,26 +266,15 @@ export const close_delimiter = (state: MdzStreamParserState, stack_idx: number):
 };
 
 /**
- * Scan for the first potential closer of the delimiter at the parse position
- * and check its boundary. Returns a tri-state:
- * - `'confirmed'`: closer found in buffer with a valid boundary
- * - `'rejected'`: closer found but with an invalid boundary (greedy first-match fails)
- * - `'pending'`: no closer in buffer yet, or the run ends before it
+ * Check the first possible closer of the emphasis delimiter at `pos`.
  *
- * The boundary check mirrors `check_close_boundary`: a candidate after
- * whitespace or before a word char is `'rejected'`, and `_` is self-opaque, so
- * underscore runs (`__init__`) degrade to literal text. While streaming,
- * `'pending'` opens optimistically (the revert machinery corrects later); in
- * forced mode it degrades to text.
+ * - `'confirmed'`: it can close a span
+ * - `'rejected'`: a char beside it blocks it, and the opener is text, since only the first closer
+ *   counts
+ * - `'pending'`: the buffer has none, or the inline run ends before it
  *
- * The delimiter search uses raw `indexOf` and stays amortized-linear without
- * a memo: candidates are occurrences of the searched delimiter itself, so a
- * scan ends either at the next candidate (consecutive scans cover disjoint
- * ranges) or at the end of the buffer with no candidates left to rescan it.
- * The run-boundary probe (paragraph breaks, and list structure inside open
- * lists) is bounded to the same window — only a boundary *before* the found
- * delimiter matters — inheriting that amortization; an unbounded probe would
- * rescan to EOF per candidate on single-paragraph input, going quadratic.
+ * The search needs no memo. Each one stops at the next occurrence of the delimiter, which is where
+ * the next search would start.
  *
  * @nodocs
  */
@@ -396,7 +357,7 @@ export const try_code = (state: MdzStreamParserState, forced = false): boolean =
 	}
 
 	// hit search limit (open formatting delimiter boundary) — treat backtick as
-	// text. This is the documented backtick-adjacent divergence point: when the
+	// text. This is the documented divergence of code after an unclosed span: when the
 	// bounding frame is a wrongly-optimistic span (its failed closer not yet
 	// processed), the one-shot parse rejects that span and scans unbounded —
 	// see the `MdzStreamParser` TSDoc and the parity suite's expected-divergence
@@ -439,9 +400,8 @@ export const try_code = (state: MdzStreamParserState, forced = false): boolean =
 };
 
 /**
- * Compute search limit for inline code scanning.
- * Finds the closest closing delimiter for any open formatting on the stack.
- * This prevents backtick scanning from crossing bold/italic/etc boundaries.
+ * Where the search for a code span's closer has to stop: at the nearest closer of an open emphasis
+ * span or tag, or at the end of the buffer. An open link doesn't limit it.
  *
  * @nodocs
  */
@@ -473,10 +433,7 @@ export const code_search_limit = (state: MdzStreamParserState, from: number): nu
 };
 
 /**
- * Check if any inline formatting container (Bold, Italic, Strikethrough, Link)
- * is on the stack above the current block boundary.
- * Used to decide whether backtick can go optimistic — when formatting is open,
- * the code span might cross the formatting boundary, so we hold instead.
+ * Whether any inline span is open in the current run, links and tags included.
  *
  * @nodocs
  */
@@ -490,9 +447,8 @@ export const has_inline_formatting_on_stack = (state: MdzStreamParserState): boo
 };
 
 /**
- * Process content inside an optimistic inline Code container.
- * Scans raw text (no inline formatting) until closing backtick or newline.
- * Backtick closes (or reverts if empty). Newline reverts (code can't span lines).
+ * Process input in an optimistic `Code` container. A backtick closes it. A newline reverts it, and
+ * so does a backtick right after the opener.
  *
  * @nodocs
  */

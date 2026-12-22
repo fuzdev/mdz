@@ -1,17 +1,22 @@
 The opcode sequence is **not** deterministic across different chunk sizes. The same input fed as one chunk versus many produces different intermediate `text`/`append_text` splits and different optimistic/revert sequences along the way.
 
-The final rendered tree **is** deterministic. Bold, italic, and strikethrough open optimistically when no closer is visible yet, and four mechanisms keep the chunked result identical to the one-shot parse:
+The final rendered tree matches the one-shot parse except for the kinds of input listed below. Of those, only the ones with inline code can also vary with the chunking. Bold, italic, and strikethrough open optimistically when no closer is visible yet, and four mechanisms keep the chunked result close to the one-shot parse:
 
 - **Greedy rejection carries over.** One-shot parsing rejects a bold, italic, or strikethrough opener whose first closer candidate fails its boundary check. When that candidate only arrives in a later chunk, the streaming parser reverts the already-open container (`revert_failed_close`) — so `the _user_id field` never stays italic and `**404**s` never stays bold, no matter how it's chunked.
 - **A one-character hold at the delimiter.** A `*` or `~` that is the last buffered character waits for the next character to learn whether it doubles into a delimiter; an opener waits for the character after it, and a potential closer at the buffer end waits too, because each one's boundary depends on what follows.
 - **Failed closers can re-open.** After a failed-closer revert, the same delimiter is re-tried as a fresh opener, matching where the one-shot parse continues.
-- **EOF gating.** At `finish()` the buffer is complete, so open decisions stop speculating: bold, italic, and strikethrough open only when their confirmed closer is already in the final buffer, and an inline-code candidate without one degrades to literal text. Content held back during streaming (e.g. behind an undecided backtick) still parses like the one-shot parse when the stream ends.
+- **EOF gating.** At `finish()` the buffer is complete, so open decisions stop speculating: bold, italic, and strikethrough open only when their confirmed closer is already in the final buffer, and an inline-code candidate without one degrades to literal text. Content held back during streaming (e.g. behind an undecided backtick) still parses like the one-shot parse when the stream ends, apart from links and tags.
 
-Four residual divergence classes remain:
+These kinds of divergence are known, and the list may not be whole:
 
 - **Span-bounded code spans.** An inline-code candidate held across chunks can decide text-vs-code bounded by a wrongly-optimistic bold, italic, or strikethrough — one that opened before its failed closer was visible, where the one-shot parse greedy-rejects it and scans unbounded. This needs a code span holding that failing delimiter, chunked so the span opens before the code span's closing backtick arrives.
-- **Unclosed optimistic code spans.** An inline-code candidate that opened optimistically and never closes consumes its tail as raw code text, so formatting inside it never forms once EOF flattens it back to text — the parser never re-parses.
-- **EOF-flat links and tags.** `finish()` doesn't open links or tags, so link/tag syntax held into EOF parses flat.
-- **Block interrupts across optimistic inlines.** A column-0 block line (heading, HR, fence, list marker, quote prefix) interrupts the paragraph even when an optimistic inline spans it — the one-shot parse, knowing the closer exists, swallows the line as inline text instead; streaming can't know, and interrupting matches the one-shot parse whenever no closer ever arrives.
+- **Unclosed optimistic code spans.** An inline-code candidate that opened optimistically and never closes consumes its tail as raw code text, so formatting inside it never forms once a newline or EOF flattens it back to text — the parser never re-parses.
+- **EOF-flat links and tags.** `finish()` doesn't open a tag or a `[text](url)` link, or complete one that is open, so one held into EOF parses flat. A last line that starts with a pipe is held as a possible table header, so `| [x](/u) |` ends as text. Auto-links still form.
+- **Block interrupts across optimistic inlines.** A column-0 block line (heading, HR, fence, list marker, quote prefix, table) interrupts the paragraph even when an optimistic inline spans it — the one-shot parse, knowing the closer exists, swallows the line as inline text instead; streaming can't know, and interrupting matches the one-shot parse whenever no closer ever arrives.
+- **Overlapping spans.** When emphasis, a link, and a tag overlap without nesting, the parsers can keep different ones, as in `**[a** b](/u)`.
+- **Link text past its block.** In `# [a\nb](/u)` the newline ends the heading and the link fails, while the one-shot parse makes the link.
+- **Nested kinds.** `[[1]](/u)` is a link when streamed and literal in the one-shot parse. In `<b>_x <b>y</b> z_</b>` the emphasis forms only when streamed.
+- **The nesting cap.** After 100 unclosed tags, a later link or tag stays text only when streamed.
+- **Blank inline code.** A paragraph of only blank inline code is dropped when it arrives whole.
 
 Chunked-equals-one-shot is asserted across chunk sizes in `src/test/mdz_parser_parity.test.ts`, including failed-closer and delimiter-run inputs.

@@ -1,32 +1,27 @@
 /**
- * Opcode types for the mdz streaming parser.
+ * Opcode types for the streaming parser. An opcode is a serializable instruction to a renderer:
+ * open a container, append text, close the container, or undo opening it.
  *
- * Opcodes are serializable rendering instructions emitted by `MdzStreamParser`.
- * They tell a renderer what to do next — open a container, append text, close it,
- * or revert an optimistic assumption. Target-agnostic: works for HTML, Svelte, PDF, etc.
+ * `MdzStreamParser` opens ambiguous syntax before it can know the outcome (`**` is probably bold),
+ * and emits a `revert` when the guess was wrong. So content renders as it arrives.
  *
- * The parser makes optimistic assumptions about ambiguous syntax (e.g., `**` is probably bold)
- * and emits `revert` opcodes to correct when wrong. This enables true streaming rendering
- * without ever re-parsing.
+ * Every `start` and `end` is a string index into the whole input, counted across chunks, and `end`
+ * is exclusive.
  *
  * @module
  */
 
 import type { MdzAttribute, MdzTableAlign } from './mdz.ts';
 
-/**
- * Unique monotonic identifier for each node created by the parser.
- * IDs are never reused within a parser instance.
- */
+/** Identifies a node within one parser's output. Ids count up and are never reused. */
 export type MdzNodeId = number;
 
 /**
- * Node types that can be opened as containers.
+ * Node types that open as containers.
  *
- * `Code` appears here *and* in `MdzNodeTypeText`: inline code resolved within
- * one chunk emits as a single `text` opcode, while a backtick with no closer
- * visible yet opens an optimistic `Code` container whose content streams as
- * text children (collapsed back to `content` by consumers at `close`).
+ * Inline code comes in two forms. When its closer is already buffered, it's one `text` opcode of
+ * type `Code`. Otherwise it can open a `Code` container, whose text children are the code, which
+ * consumers join into one `content`.
  */
 export type MdzNodeTypeContainer =
 	| 'Paragraph'
@@ -49,26 +44,23 @@ export type MdzNodeTypeContainer =
 /** Node types for self-contained leaf elements. */
 export type MdzNodeTypeVoid = 'Hr';
 
-/** Discriminant for leaf text nodes (see `MdzNodeTypeContainer` for `Code`'s dual form). */
+/** Node types for leaf text. `Code` can also open as a container (see `MdzNodeTypeContainer`). */
 export type MdzNodeTypeText = 'Text' | 'Code';
 
-/**
- * Open a container node. The renderer starts a new element/wrapper.
- * Children are subsequent opcodes until the matching `close`.
- */
+/** Open a container. The nodes that follow are its children, until its `close` or `revert`. */
 export interface MdzOpcodeOpen {
 	type: 'open';
 	id: MdzNodeId;
 	node_type: MdzNodeTypeContainer;
-	/** Byte offset in the full input where the opening delimiter begins. */
+	/** Where the opening delimiter begins, or the content of a node without one. */
 	start: number;
-	/** Heading level (1-6). Present when `node_type` is `'Heading'`. */
+	/** Heading level. Present when `node_type` is `'Heading'`. */
 	level?: 1 | 2 | 3 | 4 | 5 | 6;
 	/** Tag name. Present when `node_type` is `'Element'` or `'Component'`. */
 	name?: string;
 	/** Parsed attributes. Present (possibly empty) when `node_type` is `'Element'` or `'Component'`. */
 	attributes?: Array<MdzAttribute>;
-	/** Language hint. Present when `node_type` is `'Codeblock'`. */
+	/** The fence's language, or `null`. Present when `node_type` is `'Codeblock'`. */
 	lang?: string | null;
 	/** Whether the list is ordered. Present when `node_type` is `'List'`. */
 	ordered?: boolean;
@@ -82,71 +74,58 @@ export interface MdzOpcodeOpen {
 	header?: boolean;
 }
 
-/**
- * Close a previously opened container node.
- * Carries deferred metadata that wasn't known at open time.
- */
+/** Close a container, with the metadata that wasn't known when it opened. */
 export interface MdzOpcodeClose {
 	type: 'close';
 	id: MdzNodeId;
-	/** Byte offset in the full input immediately after the closing delimiter. */
+	/**
+	 * Where the node ends, which is just past its closing delimiter when it has one. For a
+	 * `Paragraph`, `List`, `ListItem`, `Blockquote`, or `Table` with children, the last child's
+	 * `end` is the accurate one.
+	 */
 	end: number;
-	/** Link URL/path, resolved when `](url)` completes. */
+	/** The link's URL or path. Present when closing a `Link`. */
 	reference?: string;
-	/** Link type, resolved alongside `reference`. */
+	/** Present with `reference`. */
 	link_type?: 'external' | 'internal';
-	/** Heading slug, computed from full heading content. */
+	/** Slug of the heading's text. Present when closing a `Heading`. */
 	heading_id?: string;
 	/**
-	 * If true, consumer drops this node and its descendants from the tree.
-	 * Used for whitespace-only paragraphs that match nothing in `mdz_parse`'s
-	 * output — the streaming parser emits open/text speculatively, then
-	 * retroactively drops the empty wrapper at close.
+	 * Whether to drop the node and its descendants. Set on a paragraph that turned out to hold only
+	 * whitespace, which gets no node in `mdz_parse`.
 	 */
 	discard?: boolean;
 }
 
-/**
- * Create a leaf text or code node.
- * The parent is implicit — the innermost open container on the renderer's stack.
- */
+/** Create a text or inline code node in the innermost open container. */
 export interface MdzOpcodeText {
 	type: 'text';
 	id: MdzNodeId;
 	content: string;
 	text_type: MdzNodeTypeText;
-	/** Byte offset where this node begins (for Code, the opening backtick). */
+	/** Where the node begins, which for `Code` is the opening backtick. */
 	start: number;
-	/** Byte offset immediately after this node ends (for Code, after the closing backtick). */
+	/** Where the node ends, which for `Code` is after the closing backtick. */
 	end: number;
 }
 
-/**
- * Append content to an existing text node.
- * Streaming optimization — avoids creating a new node per chunk
- * during plain text runs.
- */
+/** Append to an existing text node. */
 export interface MdzOpcodeAppendText {
 	type: 'append_text';
 	id: MdzNodeId;
 	content: string;
 	/**
-	 * Byte offset immediately after the appended content in the full input.
-	 * When absent, consumers extend the node's `end` by `content.length`;
-	 * present when the two differ — list continuation lines strip structural
-	 * indent from content, so the source span outgrows the content length.
+	 * Just past the appended content. When absent, the node's `end` grows by `content.length`. The
+	 * two can differ, since the indent of a list's continuation line and the prefix of a quote's
+	 * line are stripped from the content.
 	 */
 	end?: number;
 }
 
 /**
- * Trim `count` characters from the end of an existing text node.
- * If trimming empties the node, the consumer removes it from its parent.
- *
- * Used by paragraph/codeblock close to drop the trailing newline that
- * separates inline content from the block boundary. Emitted instead of
- * retroactively mutating the prior `text`/`append_text` opcode, so the
- * opcode stream is append-only.
+ * Remove `count` characters from the end of a text node, and the node itself when that empties it.
+ * Its `end` moves back by `count` too.
+ * The parser uses this to drop a newline it had already emitted when the block ends there.
  */
 export interface MdzOpcodeTrimText {
 	type: 'trim_text';
@@ -154,72 +133,51 @@ export interface MdzOpcodeTrimText {
 	count: number;
 }
 
-/**
- * Create a self-contained leaf node (e.g., horizontal rule).
- * Inserted as a child of the innermost open container, or at root level.
- */
+/** Create a leaf node in the innermost open container, or at the root. */
 export interface MdzOpcodeVoid {
 	type: 'void';
 	id: MdzNodeId;
 	node_type: MdzNodeTypeVoid;
-	/** Byte offset in the full input where this element begins. */
 	start: number;
-	/** Byte offset immediately after this element ends. */
 	end: number;
 }
 
 /**
- * Undo an optimistic open. Removes the container wrapper,
- * inserts `replacement_text` as literal text at the container's position,
- * and re-parents the container's children to the grandparent.
+ * Undo an optimistic open. The container goes away, `replacement_text` takes its place as literal
+ * text, and its children move to its parent, after that text. Only inline containers revert.
  *
- * Only inline containers revert — block structure (paragraphs, headings,
- * codeblocks, lists, blockquotes) is decided from bounded input before
- * opening, so block opens are never speculative.
+ * The container isn't always the innermost. Any others open inside it stay open. No later opcode
+ * targets a text node that came before the `revert`.
  */
 export interface MdzOpcodeRevert {
 	type: 'revert';
 	id: MdzNodeId;
-	/** The delimiter text to emit as literal content (e.g., `"**"`, `"["`, `"<Tag>"`). */
+	/** The opener's source text, such as `**`, `[`, or a whole tag with its attributes. */
 	replacement_text: string;
-	/** Byte offset of the original opening delimiter in the full input. */
 	start: number;
 }
 
 /**
- * Retroactively wrap an existing text node in a container.
- * Used for text-first auto-links: URL/path text streams as plain text,
- * then gets wrapped in a Link when the URL boundary is found.
+ * Wrap an existing text node in a `Link`. An auto-linked URL or path streams as plain text, and
+ * this follows once its end is found.
  *
- * Specific to text-first auto-detected content — not a general
- * retroactive-container mechanism. Delimiter-paired inlines (bold, italic,
- * strikethrough) use optimistic `open` + `revert` instead: their opening
- * delimiter is an explicit open event, and the delimiters are discarded
- * rather than retained as content.
- *
- * When `trim_end` is set, trailing characters (punctuation) are trimmed
- * from the target text node and placed in a new sibling Text node after
- * the Link wrapper, identified by `trim_id`.
+ * When `trim_end` is set, that many characters move from the end of the text to a new text node
+ * after the link, with the id `trim_id`. Later opcodes can append to that node.
  */
 export interface MdzOpcodeWrap {
 	type: 'wrap';
-	/** ID for the new Link container node. */
+	/** The id of the new `Link`. */
 	id: MdzNodeId;
-	/** Container type to wrap in (always `'Link'` for now). */
 	node_type: 'Link';
-	/** ID of the existing text node to wrap. */
 	target_id: MdzNodeId;
-	/** Resolved URL or path reference. */
 	reference: string;
-	/** Whether the link is external (URL) or internal (path). */
 	link_type: 'external' | 'internal';
-	/** Byte offset where the URL/path begins. */
 	start: number;
-	/** Byte offset immediately after the URL/path (before any trimmed punctuation). */
+	/** Just past the link, before any trimmed characters. */
 	end: number;
-	/** Number of trailing chars to trim from target and place after the link. */
+	/** How many trailing characters, like punctuation, to move out of the link. */
 	trim_end?: number;
-	/** ID for the trimmed-text sibling node. Required when `trim_end` > 0. */
+	/** Present when `trim_end` is. */
 	trim_id?: MdzNodeId;
 }
 

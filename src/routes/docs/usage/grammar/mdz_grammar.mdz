@@ -427,7 +427,7 @@ Block constructs must start at column 0 — leading whitespace makes them paragr
 
 Single forward pass, no backtracking. Delimiter matching is greedy and bounded: an opener finds its first closer, then children parse only within that window. Invalid syntax never errors — it renders as literal text (false negatives over false positives). All nodes carry `start`/`end` source offsets.
 
-The same grammar is implemented twice: the synchronous lexer pipeline behind `mdz_parse`, and the incremental `MdzStreamParser` (see [streaming](/docs/streaming)). Parity tests assert both produce identical trees for the same input.
+The same grammar is implemented twice: the synchronous lexer pipeline behind `mdz_parse`, and the incremental `MdzStreamParser` (see [streaming](/docs/streaming)). Parity tests assert both produce identical trees for the same input, outside the documented divergences.
 
 ---
 

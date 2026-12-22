@@ -71,9 +71,7 @@ export const try_link_open = (state: MdzStreamParserState): boolean => {
 };
 
 /**
- * Revert an optimistic Link container to its literal `[` and consume the
- * `]` at `bracket_pos` as text. Used whenever a `]` doesn't form a valid
- * `[text](url)` — missing `(`, empty url, invalid url char, etc.
+ * Revert a link whose `]` doesn't complete it, and consume the `]` as text.
  *
  * @nodocs
  */
@@ -94,8 +92,8 @@ export const abort_link_to_text = (
 };
 
 /**
- * Try to complete a link after seeing `]`.
- * Returns false if more input is needed (leaves pos at `]`).
+ * Handle the `]` of the open link at `link_stack_idx`. A valid `(reference)` after it completes the
+ * link, and anything else reverts it. Returns `false` to hold.
  *
  * @nodocs
  */
@@ -351,10 +349,8 @@ export const try_close_tag = (state: MdzStreamParserState): TryResult => {
 	const name = state.buffer.slice(name_start, i);
 	i++; // past >
 
-	// O(1) bail when no tag of this name is open — without it, every `</name>`
-	// candidate walks the whole inline stack, which grows one frame per leaked
-	// unclosed `<Tag>` and goes quadratic on tag-dense input (the same shape
-	// `open_counts` guards for the delimiter inlines)
+	// skip walking the stack when no tag of this name is open (the walk is bounded
+	// by `MAX_INLINE_NESTING_DEPTH`)
 	if (!state.open_tag_counts?.get(name)) return 'not_match';
 
 	// find matching open tag on stack

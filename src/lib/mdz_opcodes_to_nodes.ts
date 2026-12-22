@@ -1,18 +1,10 @@
 /**
- * Converts a stream of mdz opcodes to the `MdzNode[]` tree representation.
+ * Builds the `MdzNode[]` tree from the streaming parser's opcodes.
  *
- * Stack-based replay over a single flat children buffer: leaves push to the
- * shared buffer, and each `open` frame records where its children begin
- * (`children_start`). `close` slices the frame's range out into the built
- * node; `revert` dissolves the frame boundary in place — its accumulated
- * children become the parent's without copying — and merges the replacement
- * delimiter text into an adjacent text node. Adjacent text left behind by
- * reverts is coalesced once per container by `mdz_merge_adjacent_text` at
- * close, so cascading reverts of deeply nested unclosed containers cost O(n)
- * total instead of re-parenting (O(n²)) at every level.
- *
- * The output is identical to `mdz_parse()` from `mdz.ts`, enabling
- * validation of the streaming parser against the existing fixture suite.
+ * All open frames share one flat buffer of children, and each frame records where its own begin. A
+ * `close` cuts that range out as the new node's children. A `revert` drops the frame and inserts
+ * its replacement text, which leaves the children to the parent without copying them. The text
+ * nodes that this puts side by side are merged when their container closes.
  *
  * @module
  */
@@ -58,8 +50,9 @@ interface StackFrame {
 }
 
 /**
- * Convert an array of mdz opcodes to the `MdzNode[]` tree.
- * Produces output identical to `mdz_parse()`.
+ * Builds the tree from a whole stream's opcodes, including those from `MdzStreamParser.finish()`.
+ * It matches the `mdz_parse` tree except in cases such as those listed on `MdzStreamParser`. On an
+ * unfinished stream, each open container is missing and its children take its place.
  */
 export const mdz_opcodes_to_nodes = (opcodes: Array<MdzOpcode>): Array<MdzNode> => {
 	// flat children buffer shared by all open frames — see module docs.
@@ -257,24 +250,18 @@ export const mdz_opcodes_to_nodes = (opcodes: Array<MdzOpcode>): Array<MdzNode> 
 };
 
 /**
- * Materialize an inline revert's replacement text at `at` (the dissolved
- * frame's `children_start`), merging into an adjacent Text node when possible
- * so the hot path — cascading reverts of nested unclosed containers — never
- * shifts buffer elements:
+ * Inserts a reverted frame's replacement text at `at`, which was the frame's `children_start`. It
+ * merges into the text node before it, or else into the frame's first child when that is text. Only
+ * when neither works does it add a node, which shifts the buffer.
  *
- * 1. append to the preceding sibling when it's a Text within the parent's range
- * 2. else prepend into the frame's first child when it's a Text (top-of-stack
- *    reverts only — for a mid-stack revert the node at `at` may belong to a
- *    still-open inner frame)
- * 3. else splice in a standalone Text node
+ * The first child is used only when the reverted frame was the innermost. Otherwise the node at
+ * `at` may belong to a frame that's still open.
  *
- * Mutating the adjacent nodes is safe: a `revert` seals the parser's active
- * text run (no later `append_text`/`trim_text` targets them), and pending
- * auto-link wraps always complete before an enclosing container reverts.
- * Adjacent Text nodes this leaves behind are coalesced by
- * `mdz_merge_adjacent_text` when the enclosing container closes.
+ * Merging relies on no later opcode targeting a text node from before the revert
+ * (`MdzOpcodeRevert`).
  *
- * @mutates `children` and possibly the `children_start` of open frames on `stack`
+ * @mutates stack - when a node is added, shifts `children_start` on the frames above the reverted
+ *   one
  */
 const insert_replacement = (
 	children: Array<MdzNode>,
@@ -328,8 +315,8 @@ const insert_replacement = (
 };
 
 /**
- * Build an `MdzNode` from a completed stack frame and its children
- * (sliced out of the shared flat buffer by the caller).
+ * The node for a closed frame, or `null` for a paragraph with no children. A paragraph whose only
+ * content is one tag becomes that tag's node (see `mdz_extract_single_tag`).
  */
 const build_node = (frame: StackFrame, frame_children: Array<MdzNode>): MdzNode | null => {
 	switch (frame.node_type) {

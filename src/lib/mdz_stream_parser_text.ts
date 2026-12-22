@@ -24,11 +24,8 @@ import {
 import { mdz_debug_work } from './mdz_debug_work.ts';
 
 /**
- * Consume a delimiter at the current position as literal text — the shared
- * tail of every "this delimiter doesn't open/close anything here" decision
- * (failed boundary, EOF degrade, greedy-rejected closer, lone `*`/`]`).
+ * Consume the delimiter at `pos` as text, for one that doesn't open or close anything.
  *
- * @mutates `state`
  * @nodocs
  */
 export const consume_delimiter_as_text = (state: MdzStreamParserState, delimiter: string): void => {
@@ -40,10 +37,8 @@ export const consume_delimiter_as_text = (state: MdzStreamParserState, delimiter
 };
 
 /**
- * Consume a run of plain text characters. Scans ahead to the next
- * structurally interesting character and accumulates the whole run
- * as a single slice, avoiding per-character string concatenation
- * and dispatch overhead.
+ * Consume plain text up to the next char that could start something else. The char at `pos` is
+ * always consumed, even one of those.
  *
  * @nodocs
  */

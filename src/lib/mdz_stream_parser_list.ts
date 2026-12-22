@@ -1,14 +1,7 @@
 /**
- * List handlers for the streaming mdz parser — column-0 list starts and the
- * line classifier that drives structure inside open lists.
- *
- * The streaming analogue of the sync lexer's `#tokenize_list`: the level
- * stack lives in `state.list_levels`, and List/ListItem frames sit on the
- * main stack (never reverted, like Paragraph). Every line inside an open
- * list classifies from bounded input — leading whitespace plus a few marker
- * chars for most lines, the whole line for empty markers and fence openers —
- * and blank-run containment consumes one blank line at a time, holding only
- * the structural close-vs-contain decision, never renderable content.
+ * List handlers for the streaming mdz parser. `try_list_start` opens a list at column 0, and
+ * `process_list_line` then decides what each new line does to it. Together they are the twin of the
+ * lexer's `#tokenize_list`.
  *
  * @module
  */
@@ -48,10 +41,8 @@ import {
 } from './mdz_stream_parser_state.ts';
 
 /**
- * A matched list marker: `- ` (unordered) or `N. ` (ordered, 1-9 digits).
- * `empty` markers have nothing but whitespace after the marker — valid only
- * as mid-list empty items, never starting a list. Positions are local buffer
- * indices.
+ * A matched list marker: `- ` (unordered) or `N. ` (ordered). An `empty` one has only whitespace
+ * after it, which is valid as an item in an open list but never starts one.
  *
  * @nodocs
  */
@@ -87,11 +78,8 @@ const rest_is_blank = (
 };
 
 /**
- * Match a list marker at `i` — the streaming analogue of the sync lexer's
- * `#match_list_marker`, with `'pending'` for a marker that can't resolve
- * until more input arrives (digits cut off at buffer end, a possible empty
- * marker whose line hasn't ended). Returns null for anything that's
- * definitely not a marker (`-x`, `--`, a tab after the marker, 10+ digits).
+ * Match a list marker at `i`. Returns `'pending'` while the buffer ends too soon to tell, which
+ * includes whether the marker is empty. The twin of the lexer's `#match_list_marker`.
  *
  * @nodocs
  */
@@ -300,12 +288,9 @@ const continue_run = (
 };
 
 /**
- * Try to start a list at a column-0 marker line — `try_hr` has already
- * rejected `---` when the char is `-`. Mirrors the sync lexer's
- * `#tokenize_list` entry conditions: empty markers never start a list, the
- * marker line must show content before the open confirms (a line-bounded
- * hold, the heading has-content pattern), and a non-`1.` ordered marker
- * never interrupts a current paragraph (the hard-wrap `2024.` guard).
+ * Try to start a list at a column-0 marker, after `try_hr` has rejected a `-` line. An empty marker
+ * never starts one. A number other than 1 doesn't interrupt a paragraph, so a hard-wrapped line
+ * that begins with `2024.` stays text.
  *
  * @nodocs
  */
@@ -324,30 +309,24 @@ export const try_list_start = (state: MdzStreamParserState, forced: boolean): Tr
 };
 
 /**
- * Classify the line after a newline inside an open list and apply its
- * structural effect — the streaming analogue of the sync lexer's
- * `#tokenize_list` line loop plus `#list_run_end`'s continuation rules.
- * Called with `pos` at the newline; returns `false` to hold until the line
- * classifies (never in forced mode). Dispatch, in order:
+ * Classify the line after the newline at `pos`, inside an open list, and act on it. In order of
+ * precedence:
  *
- * - blank line: the current run closes; the close-vs-contain decision waits
- *   on the next non-blank line (one blank consumes per call, so long blank
- *   runs make incremental progress across chunks)
- * - marker lines: nest when deeper (subject to the ordered interrupt guard
- *   against a current run), else snap to the nearest surviving level as a
- *   sibling or a marker-type switch; empty markers at an exactly-matching
- *   level form empty items
- * - deeper fence opener lines: a code block child of the item they'd
- *   otherwise continue (`process_codeblock_in_item` streams it)
- * - deeper quote opener lines (a prefix with content after it): the levels
- *   pop to the attach target and `'blockquote'` returns with `pos` at the prefix —
- *   the main loop opens the blockquote child (the quote machinery lives
- *   there, beside the nested-parser driving)
- * - deeper non-marker lines: continuation of a current run (soft break,
- *   indent stripped), else a new `Paragraph` block child
- * - anything else: the whole list closes and the line re-dispatches at the
- *   top level
+ * - A blank line ends the inline run. The line after the blanks decides whether the list goes on.
+ * - A marker deeper than the deepest level opens a nested list. Any other marker closes the levels
+ *   deeper than it and adds an item, or starts a new list when the marker type differs.
+ * - A deeper line that opens a fence, a quote, or a table adds that block to the item it's indented
+ *   under.
+ * - A line deeper than the deepest level's `indent` continues the inline run, if one is open.
+ * - Any other line deeper than some marker starts a paragraph in that marker's item.
+ * - Anything else ends the list, and the main loop handles the line.
  *
+ * Two kinds of marker are treated as ordinary text. One is a deeper number other than 1 while a run
+ * is open, as in `try_list_start`. The other is an empty marker, unless its indent and type match
+ * an open level exactly.
+ *
+ * @returns `false` to hold, which it never does when `forced`, or `'blockquote'` when the caller
+ *   must open a quote at `pos`
  * @nodocs
  */
 export const process_list_line = (

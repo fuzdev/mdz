@@ -2,15 +2,11 @@
  * Parity tests: streaming parser path (`MdzStreamParser` + `mdz_opcodes_to_nodes`)
  * must produce the same `MdzNode[]` tree as the one-shot `mdz_parse`.
  *
- * `mdz_parse` is the canonical reference; divergences are bugs. The known
- * residual divergence classes are backtick-adjacent adversarial chunking (an
- * inline-code candidate held across chunks decides text-vs-code bounded by a
- * wrongly-optimistic span the one-shot parse greedy-rejects — locked by the
- * expected-divergence battery below), optimistic inline code left unclosed at
- * EOF (its tail was consumed as raw code text, so formatting and auto-links in
- * it never form — also locked below), spans crossing a markdown link's `]`
- * (also locked below), link/tag opens skipped at EOF, and block elements interrupting optimistic inlines at column 0 — see
- * the `MdzStreamParser` class TSDoc.
+ * `mdz_parse` is the canonical reference. The known kinds of divergence are
+ * listed on the `MdzStreamParser` class. Three are locked below: a code span
+ * bounded by an optimistic span that fails, an inline code opener left
+ * unclosed, and a span that crosses a link's `]`. A divergence of any other
+ * kind is a bug.
  */
 
 import { test, assert, describe, beforeAll } from 'vitest';

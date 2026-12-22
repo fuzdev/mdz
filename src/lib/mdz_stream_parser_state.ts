@@ -1,9 +1,15 @@
 /**
- * Streaming parser state and low-level operations.
+ * The streaming parser's state, and the operations that its handlers share. The state is a plain
+ * object and the handlers are free functions, since a class's `#` fields can't be read from another
+ * module.
  *
- * Free functions take a `MdzStreamParserState` first parameter so handlers can
- * live in separate sibling modules — JS private (`#`) fields can't cross
- * module boundaries.
+ * Two rules hold across the handlers:
+ *
+ * - A handler that can't decide yet holds: it returns a value such as `false`, `'need_more'`, or
+ *   `'pending'`, and leaves the input in the buffer to be tried again with the next chunk. `forced`
+ *   means the input has ended, so the handler decides from what the buffer has.
+ * - A local position is an index into `buffer`. A global offset counts from the start of the input,
+ *   as the offsets in opcodes do. `offset` converts the first to the second.
  *
  * @module
  */
@@ -14,10 +20,12 @@ import { NEWLINE, has_non_whitespace, mdz_heading_id_from_text } from './mdz_hel
 import { mdz_debug_work } from './mdz_debug_work.ts';
 
 /**
- * Tri-state result for `try_*` parser handlers.
- * - `'consumed'`: input matched and the parser advanced
- * - `'need_more'`: input is potentially valid but more bytes are required to decide
- * - `'not_match'`: input definitely doesn't match — caller falls through to the next handler
+ * The result of a `try_*` handler.
+ *
+ * - `'consumed'`: the handler advanced the parser
+ * - `'need_more'`: it can't decide without more input. When the input has ended, this counts as
+ *   `'not_match'`
+ * - `'not_match'`: nothing was consumed, so the caller tries the next handler
  *
  * @nodocs
  */
@@ -28,41 +36,32 @@ export interface StackEntry {
 	id: MdzNodeId;
 	node_type: MdzNodeTypeContainer;
 	/**
-	 * The opening delimiter text, used as `replacement_text` on revert.
-	 * Empty for the block frames (`Paragraph`, `Heading`), which are never
-	 * reverted — every inline open is optimistic (speculative, reverted if not
-	 * closed), so the revert loops don't need a per-entry flag.
+	 * The opener's source text, which becomes `replacement_text` on a revert. Empty for frames that
+	 * never revert: blocks, and anything in a table cell.
 	 */
 	delimiter: string;
-	/** Tag name for Element/Component entries, `undefined` for all others. */
+	/** Set for `Element` and `Component` only. */
 	tag_name: string | undefined;
-	/** Whether any child content has been emitted inside this container. */
+	/** Whether anything was emitted inside. Accumulated text counts only after `flush_text`. */
 	has_children: boolean;
-	/**
-	 * Whether any non-whitespace text or non-text child has been emitted
-	 * inside this container. Only tracked for `Paragraph` entries to detect
-	 * whitespace-only paragraphs that should be dropped at close.
-	 */
+	/** Tracked for `Paragraph` only, which is discarded at its close when this is `false`. */
 	has_non_whitespace_content: boolean;
-	/** Global byte offset of the opening delimiter. */
+	/** Global offset. */
 	start: number;
 }
 
 /**
- * Memo entry for `buffer_index_of`, in **global** byte coordinates (see
- * `MdzStreamParserState.base_offset`). Global coordinates make the memo
- * immune to front-compaction: content at a global offset never changes once
- * fed, so a found result stays valid forever and a not-found result stays
- * valid for the byte range it scanned (`searched_to`).
+ * The last search for one needle by `memo_index_of`. The offsets are global, so they stay valid
+ * when parsed text is dropped from the front of the buffer.
  *
  * @nodocs
  */
 export interface BufferSearchMemo {
-	/** Global byte offset the memoized scan started from. */
+	/** The position searched from. */
 	from: number;
-	/** Global byte offset of the found occurrence, or `-1` when not found. */
+	/** Where the needle was found, or `-1`. */
 	result: number;
-	/** Global byte offset of the buffer end when the scan ran — the extent a `-1` result covers. */
+	/** Where the buffer ended at the time, which is as far as a `-1` holds. */
 	searched_to: number;
 }
 
@@ -72,71 +71,61 @@ export interface CodeblockState {
 	backtick_count: number;
 	text_id: MdzNodeId | null;
 	/**
-	 * The opener line's indent — 0 for top-level fences, the marker-relative
-	 * line indent for in-item fences. Closers match at any indent <= this,
-	 * and content lines strip `min(fence_indent, line_indent)`.
+	 * The indent of the opener line, 0 at the top level. A closer may be indented up to this much,
+	 * and content lines lose up to this much of their indent.
 	 */
 	fence_indent: number;
-	/** Global byte offset of the opening fence. */
+	/** Global offset of the opening fence. */
 	start: number;
 }
 
 /**
- * An open list level — the column of its markers, mirroring the sync lexer's stack.
+ * An open list level.
  *
  * @nodocs
  */
 export interface MdzListLevel {
+	/** The column of the level's first marker. A later one can be deeper. */
 	indent: number;
 	ordered: boolean;
 }
 
 /**
- * An open blockquote — the streaming analogue of the sync lexer's quote
- * sub-lex. A quote's content is a mini-document behind the per-line prefix,
- * so the quote owns a **nested parser state**: the outer parser strips one
- * prefix level per line and feeds the remainder (including each line's
- * terminating newline) to `inner`, whose opcodes pass through with positions
- * remapped to source offsets. Nesting recurses — `inner` opens its own quote
- * for deeper prefixes — so the outer parser tracks at most one quote
- * directly. The id counter is shared (`inner.next_id` seeds from the outer's
- * and syncs back at close), so pass-through opcodes need no id remapping.
+ * An open blockquote. Its content is a mini-document with its own parser state, `inner`. Each
+ * quoted line loses one prefix level, and the rest of it, newline included, is fed to `inner`. The
+ * opcodes that come out are forwarded with their offsets mapped to this state's.
+ *
+ * A deeper quote is opened by `inner`, so a state has at most one quote open. Ids need no mapping,
+ * since `inner` counts on from this state's `next_id`. This state takes the count back when the
+ * quote closes.
  *
  * @nodocs
  */
 export interface MdzBlockquoteState {
-	/** The Blockquote frame's node id. */
 	id: MdzNodeId;
-	/** The nested parser state for the quote's content document. */
 	inner: MdzStreamParserState;
 	/**
-	 * Affine segments mapping inner-document offsets to global source
-	 * offsets — one per quote line; the line's content and terminating
-	 * newline are contiguous in both coordinate spaces.
+	 * Maps offsets in `inner`'s document to global ones, with a segment for each quoted line (see
+	 * `mdz_remap_segments`).
 	 */
 	segments: Array<{ inner_start: number; source_start: number }>;
-	/** Total bytes fed to the inner document so far. */
+	/** Length of the text fed to `inner` so far. */
 	inner_len: number;
 	/**
-	 * Inner-coordinate end of each live text node, tracked so forwarded
-	 * `append_text` opcodes can carry explicit remapped `end`s — an implied
-	 * extend-by-content-length is wrong across the prefix gap at line
-	 * boundaries.
+	 * Where each text node ends in `inner`'s document. Forwarded `append_text` opcodes need this to
+	 * carry an explicit `end`, since the default ignores the prefixes that were stripped.
 	 */
 	text_inner_ends: Map<MdzNodeId, number>;
-	/** The attach item's marker indent for in-item quotes; -1 at top level. */
+	/** The marker indent of the list item holding the quote, or `-1` at the top level. */
 	item_indent: number;
 }
 
 /**
- * Counts of open inline containers by type, letting `find_open` answer the
- * common "nothing open" case in O(1) instead of walking a stack that can grow
- * arbitrarily deep with unclosed optimistic tags (tag-dense single-paragraph
- * input leaks one `<Tag>` frame per line). Only the types `find_open` is
- * queried with are counted. The counts are run-scoped for free: every run
- * frame below the current one sealed by reverting its inlines (decrementing
- * their counts), so all counted entries sit above the innermost run boundary
- * (Paragraph, Heading, or ListItem).
+ * How many frames of each type are open, so `find_open` can skip walking the stack when there are
+ * none.
+ *
+ * The end of an inline run reverts every span still open in it, so all of the counted frames belong
+ * to the current run (see `is_run_boundary`).
  *
  * @nodocs
  */
@@ -148,13 +137,11 @@ export interface OpenInlineCounts {
 }
 
 /**
- * Pending auto-link URL/path state for text-first rendering.
- * When set, URL chars flow as visible text. On terminator, a `wrap` opcode
- * retroactively wraps the text node in a Link.
+ * An auto-link being scanned. Its characters stream as plain text, and `complete_pending_url` wraps
+ * that text in a link at the end.
  *
- * For URLs, `confirmed` starts false during speculative prefix matching
- * (chars stream as text while we verify `https://` or `http://`).
- * For paths, `confirmed` starts true (prefix already validated by hold).
+ * A path starts out confirmed, since its prefix is checked first. A URL scan can start
+ * at an `h` that isn't a URL, and is confirmed once the whole `http://` or `https://` has matched.
  *
  * @nodocs
  */
@@ -162,24 +149,21 @@ export interface PendingUrl {
 	url_text: string;
 	start: number;
 	link_type: 'external' | 'internal';
-	/** Whether the URL/path prefix has been fully confirmed. */
 	confirmed: boolean;
-	/** Prefix match tracking — only used when `!confirmed`. */
+	/** Whether `https://` can still match. Not used once `confirmed`. */
 	viable_https: boolean;
+	/** Whether `http://` can still match. Not used once `confirmed`. */
 	viable_http: boolean;
 	/**
-	 * Paren depth inside a path opened by `(` — the path ends at a `)` at
-	 * depth zero — or `-1` for every other URL/path, which scan to their
-	 * terminator.
+	 * How many `(` are open inside a path that itself follows a `(`. Such a path ends at the `)`
+	 * that would take this below zero. `-1` for every other link.
 	 */
 	paren_depth: number;
 }
 
 /**
- * Mutable state for the streaming parser. One instance per `MdzStreamParser`.
- * Handlers in sibling modules take this as their first parameter — the streaming
- * parser uses free functions, not class methods, so state crosses module
- * boundaries.
+ * The mutable state of the streaming parser for one document. Each open blockquote has a state of
+ * its own.
  *
  * @nodocs
  */
@@ -192,105 +176,62 @@ export interface MdzStreamParserState {
 	column: number;
 	prev_char: number;
 	/**
-	 * The char before `prev_char` — the second char of lookbehind the path
-	 * boundary needs (`is_path_boundary`: a `(` opens a path only when not
-	 * glued to a word or a `]`). Only `consume_text_run` maintains it, and it's read only
-	 * when `prev_char` is `(`, which only a text run leaves behind ahead of a
-	 * path-start char; elsewhere it may be stale.
+	 * The char before `prev_char`, for `is_path_boundary`. Only `consume_text_run` updates it, so
+	 * it can be stale. That's enough, since it matters only after a `(`, and a `(` that comes right
+	 * before a path is always consumed as text.
 	 */
 	before_prev_char: number;
 	active_text_id: MdzNodeId | null;
 	accumulated_text: string;
 	accumulated_text_start: number;
 	/**
-	 * Global byte offset just past the accumulated text's source span. Equals
-	 * `accumulated_text_start + accumulated_text.length` except when list
-	 * continuation lines strip structural indent — content is then shorter
-	 * than its source span, and flushes carry this so consumers keep
-	 * source-accurate node `end`s.
+	 * Global offset just past the accumulated text's source. The source is longer than the text
+	 * when the indent of a list continuation line was stripped.
 	 */
 	accumulated_text_end: number;
 	codeblock: CodeblockState | null;
 	/**
-	 * Open list levels, deepest last — the streaming analogue of the sync
-	 * lexer's level stack in `#tokenize_list`. Non-empty exactly while
-	 * List/ListItem frames are on `stack`; newlines then route to the list
-	 * line classifier instead of the top-level paragraph-break scan.
+	 * Open list levels, deepest last. While there are any, the main loop passes each newline
+	 * outside a code block, quote, or table to `process_list_line`.
 	 */
 	list_levels: Array<MdzListLevel>;
-	/**
-	 * The open blockquote, or null. While set, all input routes through the
-	 * quote (prefix stripping + nested-parser feeding) — see `MdzBlockquoteState`.
-	 */
+	/** The open blockquote, or `null`. While it's set, all input goes through it. */
 	blockquote: MdzBlockquoteState | null;
 	/**
-	 * The open table, or null. While set, each line is consumed as a body row
-	 * (or ends the table) by `process_table_line`. Holds the `Table` frame's id
-	 * so the table can be closed when a non-row line or EOF ends it. `item_indent`
-	 * is `null` for a top-level table (column-0 rows) or the enclosing list item's
-	 * marker indent for a table nested as a block child (rows skip the indent and
-	 * a dedent to that indent ends the table, returning control to the list).
-	 * `cell_parser` is the table's shared cell parser, rebound per row.
+	 * The open table, or `null`. While it's set, `process_table_line` takes each line as a body row
+	 * or closes the table. `item_indent` is the marker indent of the list item holding the table,
+	 * or `null` at the top level.
 	 */
 	table: { id: MdzNodeId; item_indent: number | null; cell_parser: MdzTableCellParser } | null;
 	/**
-	 * Whether the innermost open ListItem's first inline run is current.
-	 * Content then flows directly into the ListItem frame — the sync AST
-	 * keeps an item's first run as direct children — so `ensure_paragraph`
-	 * is suppressed. Cleared when the run ends (blank line, dedent, block
-	 * child); later runs in the item open `Paragraph` block children.
+	 * Whether the innermost list item's first inline run is open. The run's nodes go directly in
+	 * the item, so `ensure_paragraph` does nothing. Later runs in the item get paragraphs.
 	 */
 	in_list_item_run: boolean;
 	/**
-	 * Source end (just past the marker chars) of the most recently opened
-	 * empty list item — the close opcode's `end` when an item closes
-	 * childless, mirroring the sync parser's `open.end` fallback. One slot
-	 * suffices: only empty items can close childless, and at most one can be
-	 * open untouched (anything emitted after it opened becomes its child;
-	 * a sibling closes it before the next empty item opens).
+	 * Global offset just past the marker of the last empty list item opened. An item that closes
+	 * with no children uses this as its `end`, and only that item can.
 	 */
 	last_empty_item_end: number;
-	/** Global byte offset of the start of `buffer`. */
+	/** Global offset of the start of `buffer`. */
 	base_offset: number;
-	/**
-	 * Per-needle search memo for `buffer_index_of`, keyed by needle.
-	 * Created lazily — only `code_search_limit`'s cold path uses it, and the
-	 * per-parser `Map` allocation is measurable on tiny inputs.
-	 */
+	/** The memos of `buffer_index_of` by needle, or `null` before the first search. */
 	search_memo: Map<string, BufferSearchMemo> | null;
-	/** Open-container counts for `find_open`'s O(1) "nothing open" early exit. */
 	open_counts: OpenInlineCounts;
 	/**
-	 * Count of open `Link`/`Element`/`Component` frames in the current run — the
-	 * streaming analogue of the sync lexer's `#inline_depth`. Kept as an O(1)
-	 * counter (not a stack walk, which would reintroduce the deep-stack
-	 * quadratic `open_counts` exists to avoid) so `try_link_open`/`try_tag_open`
-	 * can cap nesting at `MAX_INLINE_NESTING_DEPTH` — rendering a deeper `[`/`<`
-	 * literal, matching the sync cap on pure/symmetric nesting. It counts
-	 * **optimistic** opens, though, so it diverges from the sync `#inline_depth`
-	 * (which the sync tag path only bumps after a closer precheck) on an
-	 * asymmetric cap-saturating prefix — 100+ *unclosed* `<a>` before a valid
-	 * `[x](/u)` saturates this counter and suppresses the trailing link that sync
-	 * still forms. Adversarial-only, documented not fixed (streaming can't
-	 * precheck closers): see the flip-at-cap case in `mdz_nesting_cap.test.ts`.
-	 * Run-scoped for free like `open_counts`: a
-	 * run close reverts every inline frame above it, decrementing back to zero.
+	 * How many `Link`, `Element`, and `Component` frames are open, capped at
+	 * `MAX_INLINE_NESTING_DEPTH`. This counts a tag as soon as it opens, while the lexer's
+	 * `#inline_depth` leaves out a tag that has no closer.
 	 */
 	open_link_tag_depth: number;
 	/**
-	 * Per-name counts of open Element/Component frames, the tag analogue of
-	 * `open_counts`: `try_close_tag` bails in O(1) when the closing name isn't
-	 * open, instead of walking a stack that grows one frame per leaked unclosed
-	 * `<Tag>`. Lazily created on the first tag open — tag-free inputs never
-	 * allocate the map. Run-scoped like `open_counts`: run closes revert every
-	 * inline frame above them, decrementing the counts back to zero.
+	 * Open `Element` and `Component` frames by tag name, so `try_close_tag` can skip walking the
+	 * stack for a name that isn't open. `null` before the first tag.
 	 */
 	open_tag_counts: Map<string, number> | null;
-	/** Whether we're inside a heading (newline ends it). */
 	in_heading: boolean;
 	/** Whether we're inside an optimistic inline Code container. */
 	in_code: boolean;
-	/** Cached flag: whether a Paragraph is open on the stack. */
 	in_paragraph: boolean;
 	pending_url: PendingUrl | null;
 	/**
@@ -302,27 +243,16 @@ export interface MdzStreamParserState {
 	 */
 	heading_text_parts: Array<string>;
 	/**
-	 * When true, absorb the blank region (newlines and whitespace-only lines)
-	 * at the current position before normal processing. Set after block-element
-	 * closes (codeblock, heading, HR) and paragraph breaks; stays set across
-	 * chunks until a content line arrives — needed for char-by-char streaming
-	 * where post-block blanks arrive in later chunks. Consumed by
-	 * `skip_blank_region` in `mdz_stream_parser.ts`.
+	 * Whether to drop blank lines at the current position, such as those at the start of the input
+	 * or after a heading. It stays set across chunks until a line has content (see
+	 * `skip_blank_region`).
 	 */
 	skip_blank_lines: boolean;
-	/**
-	 * Stack index of the innermost open `Paragraph`, or `-1` when none.
-	 * Lets `mark_paragraph_non_whitespace` skip the stack walk that runs on
-	 * every non-whitespace emit. Updated only on Paragraph push/pop (block
-	 * boundaries — only one of `Paragraph`/`Heading` can be on the stack
-	 * at a time, so the cache is stable across inline pushes/pops).
-	 */
+	/** Stack index of the open `Paragraph`, or `-1`. */
 	paragraph_stack_idx: number;
 	/**
-	 * Id of the most-recent `text`/`append_text` emission, used by
-	 * `trim_trailing_newline` to target the right opcode after `take_opcodes()`
-	 * has drained the queue. `null` after a structural emit (open/close/revert)
-	 * sealed the prior text run.
+	 * The last text node emitted or appended to, which `trim_trailing_newline` can still trim after
+	 * `take_opcodes` has drained the queue. `null` once an open, close, or revert follows it.
 	 */
 	last_text_id: MdzNodeId | null;
 	/** Whether the most recent text emission's content ended in `'\n'`. */
@@ -379,10 +309,7 @@ export const create_state = (): MdzStreamParserState => ({
 export const alloc_id = (state: MdzStreamParserState): MdzNodeId => state.next_id++;
 
 /**
- * Push a new container frame onto the stack. Fills the boilerplate fields
- * (`has_children`, `has_non_whitespace_content`) so call sites only spell out
- * what varies per container type. Keeping the object literal in one place
- * also gives V8 a single monomorphic creation site for `StackEntry`.
+ * Push a frame and count it. Emit its `open` first, since `emit` takes the top frame as the parent.
  *
  * @nodocs
  */
@@ -418,11 +345,8 @@ export const push_stack_entry = (
 };
 
 /**
- * Adjust the `open_counts` entry for a counted container type; no-op for
- * uncounted types. Static-key accesses keep the property loads monomorphic —
- * a keyed `counts[type]` access measurably regresses hot push/pop paths.
- *
- * @mutates `state.open_counts`
+ * Adjusts `open_counts` for the types that it counts. The static keys are deliberate: a keyed
+ * `counts[type]` is slower on emphasis-heavy input.
  */
 const bump_open_count = (
 	state: MdzStreamParserState,
@@ -437,11 +361,8 @@ const bump_open_count = (
 };
 
 /**
- * Pop the top stack entry, keeping `open_counts` in sync. All pops of inline
- * containers must go through this — the only direct stack removal elsewhere
- * is `revert_failed_close`'s mid-stack splice, which adjusts the count itself.
+ * Pop the top frame and uncount it. Only `revert_failed_close` removes a frame any other way.
  *
- * @mutates `state`
  * @nodocs
  */
 export const pop_stack_entry = (state: MdzStreamParserState): StackEntry => {
@@ -460,33 +381,21 @@ export const pop_stack_entry = (state: MdzStreamParserState): StackEntry => {
 	return entry;
 };
 
-/**
- * Mark the innermost open `Paragraph` as having non-whitespace content,
- * via the `paragraph_stack_idx` cache (O(1) instead of an O(stack) walk).
- *
- * No-op when no Paragraph is open — that includes the Heading case, since
- * block boundaries are mutually exclusive (a Heading on stack means
- * `paragraph_stack_idx === -1`).
- */
+/** Marks the open `Paragraph`, if there is one, as having content, so that it isn't discarded. */
 const mark_paragraph_non_whitespace = (state: MdzStreamParserState): void => {
 	if (state.paragraph_stack_idx === -1) return;
 	state.stack[state.paragraph_stack_idx]!.has_non_whitespace_content = true;
 };
 
 /**
- * Global byte offset for a local buffer position.
+ * The global offset of a local position.
  *
  * @nodocs
  */
 export const offset = (state: MdzStreamParserState, pos: number = state.pos): number =>
 	state.base_offset + pos;
 
-/**
- * Seal the prior text run so `trim_trailing_newline` can no longer target it.
- * Called when a structural opcode (open/close/revert) ends the run.
- *
- * @mutates `state`
- */
+/** Seals the last text run, so that `trim_trailing_newline` can't target it. */
 const seal_text_run = (state: MdzStreamParserState): void => {
 	state.last_text_id = null;
 	state.last_text_ended_with_newline = false;
@@ -494,24 +403,12 @@ const seal_text_run = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Memoized `String#indexOf` over `state.buffer` against the given memo
- * record, taking and returning **local** buffer positions.
+ * `String#indexOf` over `state.buffer`, memoized in `memo`, with local positions. The twin of the
+ * lexer's `#index_of`, for a buffer that grows.
  *
- * The streaming analogue of the sync lexer's memoized `#index_of`: a failed
- * search would otherwise rescan the remaining buffer on every candidate,
- * making inputs dense in unclosed candidates quadratic. Unlike the sync case
- * the buffer mutates — `feed()` appends and the parser compacts consumed
- * bytes from the front — so the memo lives in global byte coordinates
- * (compaction shifts local positions but global content is immutable) and a
- * not-found result records how far it scanned (`searched_to`). After an
- * append, only the new tail is rescanned, backed up by `needle.length - 1`
- * bytes to catch needles straddling the old boundary.
- *
- * A memoized found result earlier than `from` falls through to a fresh scan,
- * same as the sync memo — the parser's scan positions are monotonic, so each
- * needle's missing-suffix region is still scanned at most once per append.
- *
- * @mutates `memo`
+ * A held candidate searches for its closer again on every chunk. After a search that found nothing,
+ * only the text appended since is scanned, starting `needle.length - 1` back to catch a needle
+ * split between chunks.
  */
 const memo_index_of = (
 	state: MdzStreamParserState,
@@ -551,13 +448,9 @@ const memo_index_of = (
 };
 
 /**
- * Memoized buffer search for an arbitrary needle, backed by the per-needle
- * `search_memo` map (created on first use). Used for cold-path scans with
- * dynamic needles — the stack-delimiter searches in `code_search_limit`,
- * where unclosed-tag delimiters absent from the rest of the input would
- * otherwise rescan to the buffer end on every backtick candidate.
+ * Search the buffer from the local position `from`, with a memo for each needle (see
+ * `memo_index_of`). Returns a local position, or `-1`.
  *
- * @mutates `state.search_memo`
  * @nodocs
  */
 export const buffer_index_of = (
@@ -576,8 +469,8 @@ export const buffer_index_of = (
 };
 
 /**
- * Emit an opcode into the pending batch (drained by `take_opcodes`),
- * maintaining the `has_children`/non-whitespace bookkeeping on open frames.
+ * Queue an opcode, and update what depends on it: the parent frame's content flags, the last text
+ * run, and the heading's text for its id.
  *
  * @nodocs
  */
@@ -650,8 +543,9 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 };
 
 /**
- * Accumulate text, tracking the source span (start of the first character, end past the last).
+ * Add to the text that `flush_text` will emit.
  *
+ * @param start_offset - global offset of `text`
  * @nodocs
  */
 export const accumulate_text = (
@@ -667,12 +561,9 @@ export const accumulate_text = (
 };
 
 /**
- * Extend the accumulated text's source span past content that was stripped
- * from it — a list continuation line's structural indent. The sync parser
- * attributes the stripped region to the preceding text token, so node `end`s
- * stay source-accurate across both pipelines.
+ * Extend the accumulated text's source span to the global offset `end`, past an indent that was
+ * stripped. The sync parser also counts such an indent in the text before it.
  *
- * @mutates `state`
  * @nodocs
  */
 export const extend_accumulated_end = (state: MdzStreamParserState, end: number): void => {
@@ -680,9 +571,8 @@ export const extend_accumulated_end = (state: MdzStreamParserState, end: number)
 };
 
 /**
- * Flush accumulated text as a text or append_text opcode. Opcode `end`s come
- * from the tracked source span, which can outgrow the content length when
- * list continuation lines strip structural indent.
+ * Emit the accumulated text. It joins the active text node when there is one, and otherwise starts
+ * a new node, opening a paragraph if it needs one.
  *
  * @nodocs
  */
@@ -713,10 +603,8 @@ export const flush_text = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Open a Paragraph frame unless a run frame is already current — an open
- * paragraph or heading, or a list item's first inline run (which flows
- * directly into the ListItem frame, matching the sync AST's direct-children
- * shape).
+ * Open a `Paragraph`, unless inline content already has a place to go: an open paragraph or
+ * heading, or a list item's first run.
  *
  * @nodocs
  */
@@ -730,10 +618,8 @@ export const ensure_paragraph = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Whether a stack frame bounds an inline run — inline pairs never cross a
- * Paragraph, Heading, or ListItem frame (an item's first run is a
- * paragraph-equivalent region; a List frame is never the innermost frame
- * under inline content, so checking it is unnecessary).
+ * Whether a frame bounds an inline run, which no span crosses. A list item does, since its first
+ * run has no paragraph around it.
  *
  * @nodocs
  */
@@ -741,13 +627,7 @@ export const is_run_boundary = (node_type: MdzNodeTypeContainer): boolean =>
 	node_type === 'Paragraph' || node_type === 'Heading' || node_type === 'ListItem';
 
 /**
- * Find the innermost open container of a given type.
- * Returns stack index, or -1 if not found.
- * Does not cross run boundaries (Paragraph, Heading, ListItem).
- *
- * The "nothing open" case is O(1) via `open_counts` — without it, every
- * candidate char in a deep-stack paragraph (unclosed optimistic tags leak
- * one frame per line) walks to the block boundary, going quadratic.
+ * The stack index of the innermost open frame of a type in the current run, or `-1`.
  *
  * @nodocs
  */
@@ -771,8 +651,7 @@ export const find_open = (state: MdzStreamParserState, type: keyof OpenInlineCou
 };
 
 /**
- * Revert all stack entries above the given index. Every inline open is
- * optimistic, so anything above a known frame is revertable by construction.
+ * Revert every frame above `target_idx`, all of which must be inline.
  *
  * @nodocs
  */
@@ -791,32 +670,15 @@ export const revert_above = (state: MdzStreamParserState, target_idx: number): v
 };
 
 /**
- * Revert one open frame, possibly **mid-stack**, without reverting the frames
- * above it. Two callers:
+ * Revert one open inline frame that may not be the innermost. The frames above it stay open.
  *
- * - an open `Bold`, `Italic`, or `Strikethrough` whose first closer candidate
- *   failed its boundary check — one-shot parsing
- *   greedy-rejects the opener at the first invalid closer, so once a failed
- *   candidate is seen the optimistic open is known wrong, and reverting
- *   immediately keeps chunked output identical to the one-shot parse
- * - the auto-link span resolution (`revert_spans_closed_inside` in
- *   `mdz_stream_parser_url.ts`), which reverts `Bold`, `Italic`,
- *   `Strikethrough`, `Element`, and `Component` frames whose span the one-shot
- *   parse leaves literal, one frame at a time and possibly beneath a `Link`
- *   frame that stays open
+ * This is how a span is dropped as soon as it's known to fail, such as at a first closer candidate
+ * that can't close it. `mdz_parse` never opens such a span, so leaving it open would let it affect
+ * how the text after it parses.
  *
- * Containers opened above the reverted frame stay open, and the consumers'
- * revert handlers re-parent them identically for every frame type — the
- * reverted node is still its parent's last child, and both handlers work on
- * node ids and children only (see `mdz_opcodes_to_nodes` and
- * `MdzStreamState`).
+ * It queues the opcode without `emit`, whose heading bookkeeping assumes that the innermost frame
+ * reverts.
  *
- * Bypasses `emit` for the opcode push: `emit`'s heading-segment handling
- * assumes the reverted container is the innermost open one, which doesn't
- * hold mid-stack — the segment merge here targets the reverted frame's own
- * segment, keeping the segments of still-open frames above it live.
- *
- * @mutates `state`
  * @nodocs
  */
 export const revert_failed_close = (state: MdzStreamParserState, stack_idx: number): void => {
@@ -858,11 +720,8 @@ export const revert_failed_close = (state: MdzStreamParserState, stack_idx: numb
 };
 
 /**
- * Trim a trailing newline from paragraph content.
- * Checks unflushed accumulated text first; otherwise emits a `trim_text`
- * opcode targeting the most recent text/append_text via the tracking fields
- * on `state` (which survive `take_opcodes()` drains). The opcode stream
- * stays append-only — no retroactive opcode mutation.
+ * Drop one trailing newline from the current block's text, with a `trim_text` when it was already
+ * emitted.
  *
  * @nodocs
  */
@@ -884,12 +743,17 @@ export const trim_trailing_newline = (state: MdzStreamParserState): void => {
 	state.last_text_was_singleton_newline = false;
 };
 
-/** @nodocs */
+/**
+ * Close the open paragraph, if there is one, and revert the spans still open in it. Call
+ * `flush_text` first.
+ *
+ * @nodocs
+ */
 export const close_paragraph = (state: MdzStreamParserState): void => {
 	// find and close the paragraph on the stack
 	for (let i = state.stack.length - 1; i >= 0; i--) {
 		if (state.stack[i]!.node_type === 'Paragraph') {
-			// trim trailing newline from paragraph content
+			// before the reverts, which would seal the text run
 			trim_trailing_newline(state);
 			revert_above(state, i);
 			const entry = pop_stack_entry(state);
@@ -939,18 +803,14 @@ export const close_heading = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close a codeblock left open at EOF. Raw mode is absolute — an unclosed
- * fence consumes to EOF as content — so this is a plain close after trimming
- * one trailing newline, matching closed fences' content shape (which
- * excludes the newline before the closer line) and the sync parser's
- * unclosed-fence trim.
+ * Close a fence that is still open at the end of the input. At the top level its content loses one
+ * trailing newline, as it does before a closer.
  *
  * @nodocs
  */
 export const close_codeblock_at_eof = (state: MdzStreamParserState): void => {
 	if (!state.codeblock) return;
-	// in-item content emits line-by-line with '\n' separators and never gains
-	// a trailing newline, so only top-level bulk emission needs the trim
+	// in an item, `process_codeblock_in_item` has already left out the last line's newline
 	if (state.codeblock.fence_indent === 0) {
 		trim_trailing_newline(state);
 	}
@@ -959,9 +819,8 @@ export const close_codeblock_at_eof = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Seal the innermost ListItem's first inline run: flush text and revert the
- * optimistic inlines above the ListItem frame. The item itself stays open —
- * block children (nested lists, paragraphs, code blocks) may follow.
+ * End the innermost list item's first inline run, if it's open, and revert the spans still open in
+ * it. The item stays open for block children.
  *
  * @nodocs
  */
@@ -979,9 +838,8 @@ export const seal_list_item_run = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close the current inline run inside a list, whichever frame holds it: a
- * `Paragraph` block child closes, an item's first run seals. No-op when no
- * run is current (post-blank, post-block-child).
+ * End the current inline run in a list, if there is one, whether it's in a paragraph or is the
+ * item's first.
  *
  * @nodocs
  */
@@ -995,11 +853,7 @@ export const close_list_run = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close the deepest open level's current item. The run must already be
- * sealed/closed, leaving the ListItem frame on top of the stack. A childless
- * close means an empty item — its `end` is the marker end recorded at open
- * (the sync parser's `open.end` fallback); otherwise consumers derive the
- * node's `end` from its children, so the offset here is cosmetic.
+ * Close the innermost list item. Its inline run must be closed already (`close_list_run`).
  *
  * @nodocs
  */
@@ -1014,7 +868,8 @@ export const close_list_item = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close the deepest open level: its current item, then its list.
+ * Close the deepest list level: its open item, whose inline run must be closed already, and then
+ * the list.
  *
  * @nodocs
  */
@@ -1026,10 +881,7 @@ export const close_list_level = (state: MdzStreamParserState): void => {
 };
 
 /**
- * Close every open list level — the whole stack — sealing the item's first
- * run if current. A current `Paragraph` block child must be closed by the
- * caller first (`close_paragraph` in `finish()`, `close_list_run` in the
- * classifier).
+ * Close every open list level. An open paragraph in the innermost item must be closed first.
  *
  * @nodocs
  */

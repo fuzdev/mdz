@@ -54,7 +54,7 @@ compaction and search-memo invalidation), and `char-by-char` (inputs up to
 the cap just keeps the suite's wall clock reasonable). Adversarial inputs
 guard specific non-linear failure modes: "large dense inline" (failed
 delimiter/closing-tag searches must not rescan — the sync `#index_of` memo),
-"mismatched tags" (`try_close_tag`'s `open_tag_counts` O(1) bail), "hold
+"mismatched tags" (a closer that matches no open tag walks a stack that the nesting cap keeps short), "hold
 line code" / "hold line link" (held candidates re-entered every feed must
 resume their terminator scans via the `buffer_index_of` memo, not rescan the
 growing line), and "nested inline cap" (deep `[`/`<a>` past the inline nesting
