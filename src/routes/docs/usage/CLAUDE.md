@@ -96,6 +96,5 @@ prefer it over calling `.set(() => value ?? ancestor?.())` by hand.
 Static `<Mdz content="...">` usages are compiled at build time by
 `svelte_preprocess_mdz` into `MdzPrecompiled` with pre-rendered children,
 eliminating runtime parsing. The preprocessor recognizes a `base` attribute
-on `<Mdz>` for build-time relative path resolution (this is a
-preprocessor-only attribute, not a runtime prop). Without `base`, relative
+on `<Mdz>` for build-time relative path resolution. Without `base`, relative
 paths use raw hrefs.
