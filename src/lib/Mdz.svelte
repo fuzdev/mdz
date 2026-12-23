@@ -32,7 +32,7 @@ streams in, use `MdzStream`.
 	}: (SvelteHTMLElements['div'] | SvelteHTMLElements['span']) & {
 		/**
 		 * Renders a `span` wrapper and unwraps a lone paragraph, so the content can sit inside
-		 * other text. Multiple blocks still render as blocks.
+		 * other text. Any other block still renders as a block.
 		 */
 		inline?: boolean;
 		/**
@@ -40,7 +40,7 @@ streams in, use `MdzStream`.
 		 * newlines usually collapse to spaces. Use `pre-line` to render each as a line break.
 		 */
 		whitespace?: MdzWhitespace;
-		/** The path that relative links resolve against (see `mdz_base_context`). */
+		/** The path that relative links resolve against, by default the enclosing `mdz_base_context`. */
 		base?: string;
 		/**
 		 * Puts each node's `start` and `end` on the element rendered for it, as
@@ -57,9 +57,7 @@ streams in, use `MdzStream`.
 		 * @default false
 		 */
 		source_offsets?: boolean;
-	} & // exactly one of `content`, parsed at render, or `nodes`, a tree that's
-		// already parsed
-		(
+	} & (
 			{ content: string; nodes?: undefined } | { content?: undefined; nodes: Array<MdzNode> }
 		) = $props();
 

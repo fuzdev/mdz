@@ -278,11 +278,10 @@ deliberately, not an incremental optimization.
 The three renderers (`MdzNodeView`, `MdzStreamNodeView`, `mdz_to_svelte`)
 share one grammar and stay in sync by construction: rendering _decisions_
 (link safety + resolve-vs-raw classification via `mdz_classify_link`, void
-elements, element attribute filtering, heading ids, table header/body
-normalization) live in `mdz_helpers.ts`, and the parity tests bind their
-outputs. `mdz_to_svelte` emits **Svelte markup, not HTML** — `{`/`}` and the whitespace
-the compiler would trim or collapse escape to Svelte expressions, and attribute
-values are expressions — so its output
+elements, element attribute filtering, heading ids) live in `mdz_helpers.ts`,
+and the parity tests bind their outputs. `mdz_to_svelte` emits **Svelte markup,
+not HTML** — `{`/`}` and the whitespace the compiler would trim or collapse
+escape to Svelte expressions, and attribute values are expressions — so its output
 cannot be repurposed as raw HTML. A fourth render target (say an HTML-string
 emitter) should be added by parameterizing the emission over a target
 interface, not as another hand-synced switch.
@@ -310,7 +309,7 @@ metadata arrives at runtime from the `svelte-docinfo` Vite plugin
 plugin (`virtual:fuz.css`). No generated files are committed.
 
 Internal-but-exported plumbing is excluded from the API docs with
-per-declaration `@nodocs` tags: everything in the `mdz_stream_parser_*`
+per-declaration `@nodocs` tags, such as everything in the `mdz_stream_parser_*`
 support modules, `context_helpers.ts`'s vendored `create_context`, and
 `mdz_helpers.ts`'s char-code/grammar constants, character predicates, path
 probes, and blockquote prefix machinery (the no-barrels convention forces

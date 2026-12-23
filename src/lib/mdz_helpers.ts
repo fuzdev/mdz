@@ -1,6 +1,6 @@
 /**
  * Constants and helpers shared by the synchronous parser, the streaming parser, and the
- * renderers. A rule they must agree on is written once, here.
+ * renderers.
  *
  * @module
  */
@@ -69,7 +69,6 @@ export const SEMICOLON = 59; // ;
 export const EXCLAMATION = 33; // !
 /** @nodocs */
 export const QUESTION = 63; // ?
-// RFC 3986 URI characters
 /** @nodocs */
 export const DOLLAR = 36; // $
 /** @nodocs */
@@ -105,18 +104,18 @@ export const NINE = 57; // 9
 /** @nodocs */
 export const HR_HYPHEN_COUNT = 3; // Horizontal rule requires exactly 3 hyphens
 /** @nodocs */
-export const MIN_CODEBLOCK_BACKTICKS = 3; // Code blocks require minimum 3 backticks
+export const MIN_CODEBLOCK_BACKTICKS = 3;
 /** @nodocs */
 export const MAX_LIST_NUMBER_DIGITS = 9; // Ordered list markers cap at 9 digits (CommonMark's cap)
 /** @nodocs */
-export const MAX_HEADING_LEVEL = 6; // Headings support levels 1-6
+export const MAX_HEADING_LEVEL = 6;
 /**
  * How deep content can nest: one budget for blockquotes, list levels, links, and tags together. With
  * this many open around it, a further `>`, list marker, `[`, or `<tag>` is literal text in both
  * parsers. In a list item, a line with such a `>` or marker starts a paragraph.
  *
- * The cap is there for the renderers, which recurse: far shallower content than the parsers can take
- * overflows the stack of a browser that mounts it. It also keeps failed links and tags linear in the
+ * The cap is there for the renderers. They recurse, so without it, deep enough content would
+ * overflow the stack of the page that renders it. It also keeps failed links and tags linear in the
  * input, with the lexer's failure memos. Delimiters like `**` aren't counted: the first closer wins,
  * so one kind can't nest in itself.
  *
@@ -128,9 +127,9 @@ export const MAX_HEADING_LEVEL = 6; // Headings support levels 1-6
  */
 export const MAX_NESTING_DEPTH = 32;
 /** @nodocs */
-export const HTTPS_PREFIX_LENGTH = 8; // Length of "https://"
+export const HTTPS_PREFIX_LENGTH = 8;
 /** @nodocs */
-export const HTTP_PREFIX_LENGTH = 7; // Length of "http://"
+export const HTTP_PREFIX_LENGTH = 7;
 /** @nodocs */
 export const H_LOWER = 104; // h
 /** @nodocs */
@@ -516,9 +515,8 @@ export const is_delimiter_outer_blocker = (char_code: number, delimiter: string)
 
 /**
  * Whether a char on the inner side of an emphasis delimiter blocks it: the char after an
- * opener, or before a closer. Whitespace does, so `** x **` and `2 ** 3 ** 4` stay literal, and
- * a stray delimiter can't pair a closer with the next opener and format the text between two
- * spans.
+ * opener, or before a closer. A space, tab, `\r`, or newline does, so `** x **` and
+ * `2 ** 3 ** 4` stay literal.
  *
  * @nodocs
  */
@@ -581,7 +579,7 @@ export const is_valid_path_char = (char_code: number): boolean =>
  */
 export const TEXT_CLASS_STOP = 1;
 /**
- * `\n`, which ends a text run or not depending on what follows.
+ * `\n`, which always ends the streaming parser's text run, and only sometimes the lexer's.
  *
  * @nodocs
  */
@@ -623,7 +621,7 @@ export const TEXT_SCAN_CLASS: Uint8Array = (() => {
 	return t;
 })();
 
-/** Whether a char code is punctuation that never ends a URL or path reference. */
+/** Whether a char code is punctuation that never ends an auto-link. */
 const is_trailing_punctuation = (char_code: number): boolean =>
 	char_code === PERIOD ||
 	char_code === COMMA ||
@@ -638,10 +636,9 @@ const is_trailing_punctuation = (char_code: number): boolean =>
  * these is left:
  *
  * - the punctuation `.,;:!?]`
- * - a `)` with no matching `(`, so a balanced `(…)` stays
+ * - a `)`, while the text holds more `)` than `(`, so `/Foo_(bar)` stays whole
  *
- * What's left can be only the prefix, like `https://`, or empty. The parsers never pass a `]`,
- * which `is_valid_path_char` rejects: it's trimmed for direct callers.
+ * What's left can be only the prefix, like `https://`, or empty.
  */
 export const mdz_trim_url_punctuation = (url: string): string => {
 	let end = url.length;
@@ -713,9 +710,8 @@ const char_code_before = (text: string, index: number, distance: number): number
  * Whether an auto-linked path (`./…`, `../…`) may start after the given chars: at the start of
  * the input, after a space, tab, or newline, or after a `(`.
  *
- * The `(` counts only when no word char or `]` comes before it. So `(./foo.md)` and
- * `(see ./docs)` link, and the call-shaped `foo(./bar)` and a failed link's `[text](./foo bar)`
- * stay literal.
+ * The `(` counts only when no word char or `]` comes before it. So `(./foo.md)` links,
+ * and the call-shaped `foo(./bar)` and a failed link's `[text](./foo bar)` stay literal.
  *
  * @param prev - the char code directly before the path, or `-1` at the start of the input
  * @param before_prev - the char code before `prev`, or `-1` when there is none
@@ -729,7 +725,7 @@ export const is_path_boundary = (prev: number, before_prev: number): boolean =>
 	(prev === LEFT_PAREN && before_prev !== RIGHT_BRACKET && !is_word_char(before_prev));
 
 /**
- * Whether an auto-linked path starts at `index`: a `./` or `../` at a path boundary
+ * Whether an auto-linked path may start at `index`: a `./` or `../` at a path boundary
  * (`is_path_boundary`), with a next char that isn't a space, tab, newline, or slash.
  *
  * @nodocs
@@ -757,7 +753,10 @@ export const is_at_relative_path = (text: string, index: number): boolean => {
 	return false;
 };
 
-/** Extracts plain text content from an array of mdz nodes, recursing into children. */
+/**
+ * The plain text of mdz nodes and their children, joined with nothing between them, so the text of
+ * separate blocks runs together.
+ */
 export const mdz_text_content = (nodes: Array<MdzNode>): string =>
 	nodes
 		.map((n) => ('children' in n ? mdz_text_content(n.children) : 'content' in n ? n.content : ''))
@@ -829,12 +828,12 @@ const VOID_ELEMENTS = new Set([
 ]);
 
 /**
- * Whether an element name is an HTML void element, like `br` or `img`. The renderers drop a
- * void element's children.
+ * Whether an element name is an HTML void element, like `br` or `img`. The renderers drop
+ * the children of a registered one.
  */
 // TODO the parsers don't know void-ness — `<br>text</br>` parses as an open/close
-// pair with children that renderers silently drop; consider treating void tags as
-// implicitly self-closing at parse time, or rejecting the open/close form
+// pair with children that renderers silently drop when it's registered; consider treating
+// void tags as implicitly self-closing at parse time, or rejecting the open/close form
 export const mdz_is_void_element = (name: string): boolean => VOID_ELEMENTS.has(name);
 
 /**
@@ -933,7 +932,8 @@ export const mdz_format_unregistered_attributes = (attributes: Array<MdzAttribut
  * @param reference - a path starting with `./` or `../`
  * @param base - an absolute path, like `/docs/usage/`. It's treated as a directory with or
  *   without the trailing slash, and an empty string is the root
- * @returns the absolute path, like `/docs/usage/grammar`, or `/` for the root
+ * @returns the absolute path, like `/docs/usage/grammar`. It ends in `/` only when the reference's
+ *   path does or it's the root
  */
 export const mdz_resolve_relative_path = (reference: string, base: string): string => {
 	const segments = base.split('/');
@@ -998,9 +998,6 @@ export type MdzLinkRender =
  * `resolve()` would drop its `(group)` and empty segments, decode `[x+nn]` escapes, and throw
  * on `[param]` segments. So it's passed without its leading slashes, which also keeps `//host`
  * under the site's base rather than protocol-relative.
- *
- * A streamed link that's still open has no reference to classify, and `MdzStreamNodeView` renders
- * only its children.
  *
  * @param link_type - `undefined` classifies as external
  * @param base - the path that relative references resolve against, or `undefined` to leave them

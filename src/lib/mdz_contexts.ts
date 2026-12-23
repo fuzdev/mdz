@@ -1,11 +1,18 @@
+/**
+ * The contexts that the mdz renderers read, and the types of their values. Each context holds a
+ * getter, like `() => components`, so that the renderers follow a reactive value. `MdzRoot` sets
+ * them from its props.
+ *
+ * @module
+ */
+
 import type { Component } from 'svelte';
 
 import { create_context } from './context_helpers.ts';
 
 /**
- * The attributes a registered component receives as props: a list of allowed
- * names, or `'all'` to pass every attribute through. Attributes outside the
- * list are dropped (DEV-warned).
+ * The attributes that a registered component receives as props: those named, or `'all'` of them.
+ * Each one dropped logs a warning in dev.
  */
 export type MdzComponentProps = ReadonlyArray<string> | 'all';
 
@@ -20,8 +27,8 @@ export interface MdzComponentConfig {
  * The Svelte components usable in mdz content, by tag name. Names start with an uppercase
  * letter, since a lowercase tag is an element (see `MdzElements`).
  *
- * A bare component receives no props: the tag's attributes are dropped. A `MdzComponentConfig`
- * names the attributes that pass through as props:
+ * A bare component receives none of the tag's attributes. A `MdzComponentConfig` names the
+ * attributes that pass through as props:
  *
  * ```ts
  * new Map([
@@ -34,6 +41,9 @@ export interface MdzComponentConfig {
  * names), so with untrusted content, allow only props the component treats safely.
  * `props: 'all'` passes everything: a component that spreads rest props onto an element then
  * forwards `style`, `href`, and the like.
+ *
+ * A component that throws while rendering shows as an unregistered tag does. On the server that
+ * needs the `transformError` option of Svelte's `render`, or the error propagates.
  */
 // props pass through untyped (`string | true`); a typed registry is a separate concern
 export type MdzComponents = Map<string, Component<any, any> | MdzComponentConfig>;
@@ -43,8 +53,8 @@ export type MdzComponents = Map<string, Component<any, any> | MdzComponentConfig
  * `<aside>...</aside>`. With any value but `true`, `false` included, the tag is treated as
  * unregistered: it shows as inert text around its children.
  *
- * Attributes are limited to `ALLOWED_ELEMENT_ATTRIBUTES`, but nothing limits which elements can be
- * registered. `class` is one of them, so content can use any class the page defines. With untrusted
+ * Attributes are limited to `ALLOWED_ELEMENT_ATTRIBUTES`. That includes `class`, so content can use
+ * any class the page defines. Nothing limits which elements can be registered: with untrusted
  * content, leave out those that act on their own text, like `script` and `style`.
  */
 export type MdzElements = Map<string, boolean>;
@@ -55,16 +65,10 @@ export type MdzElements = Map<string, boolean>;
  */
 export type MdzWhitespace = 'normal' | 'nowrap' | 'pre' | 'pre-wrap' | 'pre-line' | 'break-spaces';
 
-/**
- * Context for the components usable in mdz content, none by default. Set a getter, like
- * `() => components`, so that changes are reflected reactively.
- */
+/** Context for the components usable in mdz content, none by default. */
 export const mdz_components_context = create_context<() => MdzComponents | undefined>();
 
-/**
- * Context for the HTML elements usable in mdz content, none by default. Set a getter, like
- * `() => elements`, so that changes are reflected reactively.
- */
+/** Context for the HTML elements usable in mdz content, none by default. */
 export const mdz_elements_context = create_context<() => MdzElements | undefined>();
 
 /**
@@ -72,8 +76,7 @@ export const mdz_elements_context = create_context<() => MdzElements | undefined
  * links to `/docs/usage/grammar`. A bare `grammar` stays as written. When it's not set or is empty,
  * the `href` is the reference as written, for the browser to resolve.
  *
- * Leave out SvelteKit's base path, which the renderers prepend. Set a getter, like
- * `() => base`, so that changes are reflected reactively.
+ * Leave out SvelteKit's base path, which the renderers prepend.
  */
 export const mdz_base_context = create_context<() => string | undefined>();
 
@@ -92,16 +95,13 @@ export type MdzSourceOffsetProps = {
 };
 
 /**
- * Component that renders an inline `` `code` `` span. Receives the raw span
- * content as `reference` — the prop name matches `fuz_ui`'s `DocsLink`, so it
- * can be injected directly to auto-link backticked API identifiers.
+ * Component that renders an inline code span. Receives the text between the backticks as
+ * `reference`, the prop name of fuz_ui's `DocsLink`, so `DocsLink` can be injected directly to link
+ * backticked API identifiers.
  */
 export type MdzCodeComponent = Component<{ reference: string } & MdzSourceOffsetProps>;
 
-/**
- * Context for overriding how inline `` `code` `` spans render, via a getter
- * function. When not set, inline code renders as a plain `<code>` element.
- */
+/** Context for the component that renders inline code, a plain `<code>` element by default. */
 export const mdz_code_context = create_context<() => MdzCodeComponent | undefined>();
 
 /**
@@ -112,10 +112,7 @@ export type MdzCodeblockComponent = Component<
 	{ lang: string | null; content: string } & MdzSourceOffsetProps
 >;
 
-/**
- * Context for overriding how fenced code blocks render, via a getter function.
- * When not set, code blocks render as a plain `<pre><code>` element.
- */
+/** Context for the component that renders fenced code blocks, a plain `<pre><code>` by default. */
 export const mdz_codeblock_context = create_context<() => MdzCodeblockComponent | undefined>();
 
 interface MdzGetterContext<T> {
@@ -127,8 +124,6 @@ interface MdzGetterContext<T> {
  * Sets an mdz context to a getter that prefers `value_fn` and falls back to the enclosing
  * context's value when `value_fn()` is `undefined`. The two are never merged: a components map
  * set here hides the enclosing one whole. Call it during component initialization.
- *
- * @param value_fn - a getter, not a snapshot, so that prop changes stay reactive
  */
 export const mdz_set_context_with_fallback = <T>(
 	context: MdzGetterContext<T>,

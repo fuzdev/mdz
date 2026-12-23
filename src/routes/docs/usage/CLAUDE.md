@@ -77,7 +77,7 @@ an extra effect. All three support nesting with ancestor fallback.
 </MdzRoot>
 ```
 
-`MdzRoot` is the typical context provider — it sets all three contexts.
+`MdzRoot` is the typical context provider — it sets every mdz context.
 `Mdz` and `MdzStream` also accept a `base` prop and set `mdz_base_context`
 themselves (with ancestor fallback), so single-file usage works without
 wrapping in `MdzRoot`. Components and elements must come from `MdzRoot` or

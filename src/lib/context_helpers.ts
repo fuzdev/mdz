@@ -1,9 +1,6 @@
 import { getContext, setContext } from 'svelte';
 
-// This uses a function instead of a class because of the overloaded type signatures.
-// It could be implemented internally with a class like `SvelteContext`
-// but this is less code and seems a bit simpler.
-// The memory gains of a class appear minimal given the expected usage patterns.
+// a function rather than a class, for the overloaded types
 
 // TODO maybe remove `error_message`?
 
@@ -35,7 +32,8 @@ export function create_context<T>(fallback?: () => T): {
 } {
 	const key = Symbol();
 	const get_maybe = () => {
-		const value: T | undefined = getContext(key); // treat `null` as a valid value - the `typescript-eslint` rule below is bugged because `??` would clobber nulls, see issue https://github.com/typescript-eslint/typescript-eslint/issues/7842
+		const value: T | undefined = getContext(key);
+		// not `??`, which would replace a `null` value with the fallback
 		return value === undefined ? fallback?.() : value;
 	};
 	return {

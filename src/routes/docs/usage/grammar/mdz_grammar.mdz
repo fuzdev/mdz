@@ -388,7 +388,7 @@ _AttrValue_  = `"` ~[`"` | NEWLINE]* `"`
 
 Components start with an uppercase letter (`<Alert>`), elements with lowercase (`<aside>`). The closing tag is always exactly `</` _TagName_ `>` — no attributes, no spaces.
 
-**Attributes.** The open tag may carry attributes, each separated from the name and from each other by one or more literal spaces. An attribute is either a `name="value"` string (double or single quoted — a value containing one quote uses the other; there are no escape sequences) or a bare `name` meaning boolean `true` (`<input disabled />` ≡ `disabled={true}`). Empty string values are valid (`title=""`). Names use the same character set as tag names, and a `>` inside a quoted value is content, not the tag terminator (`<Alert title="a > b">` is fine). Attribute order is preserved. Values are literal text — character references aren't decoded (`title="&amp;"` renders the five characters `&amp;`). Inside a table cell, a `|` in a value still splits the cell, and `\|` keeps its backslash in a value, so a cell can't carry an attribute value containing a pipe.
+**Attributes.** The open tag may carry attributes, each separated from the name and from each other by one or more literal spaces. An attribute is either a `name="value"` string (double or single quoted — a value containing one quote uses the other; there are no escape sequences) or a bare `name` meaning boolean `true` (`<input disabled />`). Empty string values are valid (`title=""`). Names use the same character set as tag names, and a `>` inside a quoted value is content, not the tag terminator (`<Alert title="a > b">` is fine). Attribute order is preserved. Values are literal text — character references aren't decoded (`title="&amp;"` renders the five characters `&amp;`). Inside a table cell, a `|` in a value still splits the cell, and `\|` keeps its backslash in a value, so a cell can't carry an attribute value containing a pipe.
 
 **Malformed attributes make the whole tag literal text**, exactly like today's other malformed tags — the `<` emits as text and the rest re-parses. Rejected forms:
 
@@ -407,7 +407,7 @@ A non-self-closing tag commits only if its exact closing tag exists later in the
 
 Components and elements must be registered (via `MdzRoot` or the contexts directly) to render; unregistered tags render as inert `<Name />` placeholders. See [usage](/docs/usage) for the registration API.
 
-HTML void elements (`br`, `img`, `hr`, …) always render self-closing. The grammar still parses the open/close form (`<br>x</br>` is an element with children — the parser doesn't know void-ness), but renderers drop the children, matching HTML, where a `</br>` closer is ignored.
+A registered HTML void element (`br`, `img`, `hr`, …) always renders self-closing. The grammar still parses the open/close form (`<br>x</br>` is an element with children — the parser doesn't know void-ness), but the renderers drop the children.
 
 **MDX convention:** a paragraph consisting of a single component or element (plus only whitespace) is not wrapped in `<p>`.
 

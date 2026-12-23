@@ -33,7 +33,7 @@ Renders mdz as it streams in, from an `MdzStreamState` that the opcodes of an
 		 * newlines usually collapse to spaces. Use `pre-line` to render each as a line break.
 		 */
 		whitespace?: MdzWhitespace;
-		/** The path that relative links resolve against (see `mdz_base_context`). */
+		/** The path that relative links resolve against, by default the enclosing `mdz_base_context`. */
 		base?: string;
 	} = $props();
 
@@ -41,7 +41,5 @@ Renders mdz as it streams in, from an `MdzStreamState` that the opcodes of an
 </script>
 
 <svelte:element this={inline ? 'span' : 'div'} {...rest} style:white-space={whitespace}>
-	<!-- the array form renders the whole stream through one MdzStreamNodeView
-	instance (one set of context reads) instead of one per top-level block -->
 	<MdzStreamNodeView nodes={stream.root} />
 </svelte:element>

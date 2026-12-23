@@ -32,16 +32,14 @@ it to place parsed nodes in your own markup, and `Mdz` otherwise.
 		source_offsets = false
 	}: {
 		/**
-		 * Puts each node's source offsets on the element rendered for it (see `Mdz`). A prop
-		 * rather than a context because offsets index one source string, so a nested `Mdz`,
-		 * inside a registered component say, must not inherit the switch.
+		 * Puts each node's source offsets on the element rendered for it (see `Mdz`).
 		 *
 		 * @default false
 		 */
 		source_offsets?: boolean;
-	} & // exactly one of `node`/`nodes` — the array form renders a whole tree
-		// through this single component instance (used by `Mdz`)
-		({ node: MdzNode; nodes?: undefined } | { node?: undefined; nodes: Array<MdzNode> }) = $props();
+	} & (
+		{ node: MdzNode; nodes?: undefined } | { node?: undefined; nodes: Array<MdzNode> }
+	) = $props();
 
 	const get_components = mdz_components_context.get_maybe();
 	const get_elements = mdz_elements_context.get_maybe();

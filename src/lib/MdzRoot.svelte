@@ -1,7 +1,7 @@
 <!--
 @component
 Configures every `Mdz` and `MdzStream` inside it, by setting the contexts in
-`mdz_contexts.ts`. A prop left `undefined` falls back to an enclosing `MdzRoot`'s value. One
+`mdz_contexts.ts`. A prop left `undefined` falls back to the enclosing context's value. One
 that's set replaces that value: `components` and `elements` aren't merged.
 
 Precompiled content doesn't see it (see `svelte_preprocess_mdz`).

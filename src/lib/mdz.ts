@@ -7,8 +7,7 @@
  * it parses as literal text.
  *
  * The streaming parser (`mdz_stream_parser.ts`) implements the same grammar for input that
- * arrives in chunks. Parity tests compare the two parsers' trees, and this parser is the
- * reference where they differ.
+ * arrives in chunks. Where the two differ, this one is the reference.
  *
  * A single newline in a paragraph stays in the text as `\n`, and no node marks the line break.
  * How it displays is up to the renderer (see `MdzWhitespace`).
@@ -186,11 +185,7 @@ export type MdzTableAlign = 'left' | 'center' | 'right' | null;
 
 export interface MdzNodeTable extends MdzNodeBase {
 	type: 'Table';
-	/**
-	 * Per-column alignment, length equal to the delimiter row's column count.
-	 * Rendered as `text-align` on each cell; tooling can read it to re-theme
-	 * (e.g. a CSP-strict consumer that avoids inline styles).
-	 */
+	/** One alignment for each column of the delimiter row, rendered as `text-align` on each cell. */
 	align: Array<MdzTableAlign>;
 	/** The header row first, then any body rows. */
 	children: Array<MdzNodeTableRow>;
@@ -201,9 +196,8 @@ export interface MdzNodeTableRow extends MdzNodeBase {
 	/** `true` for the header row (renders `thead`/`th`); `false` for body rows (`tbody`/`td`). */
 	header: boolean;
 	/**
-	 * The row's authored cells, preserved as written. The renderer normalizes to
-	 * the column count: short rows are padded with empty cells, cells past the
-	 * column count are ignored (their content survives here for tooling).
+	 * The row's cells as written, which can be fewer or more than the table's columns. The
+	 * renderers pad a short row with empty cells and drop the extra ones.
 	 */
 	children: Array<MdzNodeTableCell>;
 }
@@ -216,7 +210,7 @@ export interface MdzNodeTableCell extends MdzNodeBase {
 
 export interface MdzAttribute {
 	name: string;
-	/** `true` for bare boolean shorthand (`disabled` ≡ `disabled={true}`). */
+	/** `true` for a bare name, like `disabled`. */
 	value: string | true;
 	start: number;
 	end: number;

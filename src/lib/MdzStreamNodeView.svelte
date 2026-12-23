@@ -31,8 +31,6 @@ The streaming counterpart of `MdzNodeView`.
 		node,
 		nodes
 	}:
-		// exactly one of `node`/`nodes` — the array form renders a whole tree
-		// through this single component instance (used by `MdzStream`)
 		{ node: MdzStreamNode; nodes?: undefined } | { node?: undefined; nodes: Array<MdzStreamNode> } =
 		$props();
 

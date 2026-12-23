@@ -360,7 +360,7 @@ const y = 1336;
 			<Code content={component_props_example} />
 			<Mdz content={component_props_example} class="mb_xl5" />
 			<p>
-				Components must be registered. A bare entry renders the component with no props; to pass
+				Components must be registered. A bare entry passes none of the tag's attributes; to pass
 				attributes through, name them in <code>props</code>, and anything else is dropped:
 			</p>
 			<Code
@@ -368,7 +368,7 @@ const y = 1336;
 				content={`<MdzRoot
 	components={new Map([
 		['Alert', {component: Alert, props: ['status']}],
-		['Note', Note], // no props
+		['Note', Note], // attributes dropped
 	])}
 >
 	<Mdz content="<Alert status='error'>warning</Alert>" />
