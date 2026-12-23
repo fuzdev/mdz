@@ -1100,7 +1100,6 @@ export class MdzLexer {
 	 * marker interrupts one with an ordered list.
 	 */
 	#in_paragraph(): boolean {
-		// TODO rule out a table's close too, this is `true` right after a table
 		if (this.#tokens.length === 0) return false;
 		const type = this.#tokens[this.#tokens.length - 1]!.type;
 		return (
@@ -1109,7 +1108,8 @@ export class MdzLexer {
 			type !== 'codeblock' &&
 			type !== 'heading_end' &&
 			type !== 'list_close' &&
-			type !== 'blockquote_close'
+			type !== 'blockquote_close' &&
+			type !== 'table_close'
 		);
 	}
 

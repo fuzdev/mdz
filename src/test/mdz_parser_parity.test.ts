@@ -453,6 +453,9 @@ describe('mdz parser parity', () => {
 			'**unclosed\n| a | b |\n| - | - |\n| 1 | 2 |\n', // optimistic inline interrupted
 			'| a | b |\n| - | - |\n| 1 | 2 |\n# heading\n', // table ends, heading re-dispatches
 			'| a | b |\n| - | - |\n| 1 | 2 |\n- item\n', // ...a list re-dispatches
+			'| a |\n| - |\n2. item\n', // ...an ordered one too, as no paragraph is open
+			'| a |\n| - |\n\n2. item\n',
+			'> | a |\n> | - |\n> 2. item\n',
 			// the reverse direction: a block construct then a table, opening at
 			// column 0 the line after the construct ends (no blank line)
 			'# h\n| a | b |\n| - | - |\n| 1 | 2 |\n', // after a heading
@@ -500,6 +503,16 @@ describe('mdz parser parity', () => {
 				});
 			}
 		}
+
+		test('an ordered list right after a table can start at any number', () => {
+			for (const between of ['', '\n']) {
+				const nodes = mdz_parse(`| a |\n| - |\n${between}2. b\n`);
+				assert.deepEqual(
+					nodes.map((n) => n.type),
+					['Table', 'List']
+				);
+			}
+		});
 	});
 
 	describe('intraword URL', () => {
