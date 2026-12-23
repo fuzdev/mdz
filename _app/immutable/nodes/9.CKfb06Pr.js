@@ -1,1 +1,0 @@
-export{t as component}from"../chunks/BHK9-woN.js";
