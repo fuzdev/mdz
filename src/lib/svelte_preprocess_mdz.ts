@@ -251,9 +251,9 @@ interface FindMdzUsagesContext {
 
 /**
  * Whether adding an import named `name` could clash with the file. An import already there of the
- * same export is no clash. Otherwise a top-level declaration of the name in either script is one,
- * and so is any identifier of the name in the template, which could be a snippet parameter or an
- * `{#each}` item.
+ * same export is no clash. Otherwise a top-level declaration of the name in either script is one.
+ * So is any identifier of the name in the template, which could be a snippet parameter or an
+ * `{#each}` item, and any declaration that `has_string_declaration` finds.
  */
 const has_name_clash = (
 	ast: AST.Root,
@@ -279,7 +279,25 @@ const has_name_clash = (
 			if (has_identifier_in_tree(get_declared_ids(declaration), name)) return true;
 		}
 	}
-	return has_identifier_in_tree(ast.fragment, name);
+	return has_identifier_in_tree(ast.fragment, name) || has_string_declaration(ast.fragment, name);
+};
+
+/**
+ * Whether the template declares `name` where the AST holds it as a string and not as an identifier:
+ * the index of an `{#each}`, or a `let:name` with no value.
+ */
+const has_string_declaration = (fragment: AST.Fragment, name: string): boolean => {
+	let found = false;
+	walk(fragment as any, null, {
+		EachBlock(node: AST.EachBlock, ctx: { next: () => void }) {
+			if (node.index === name) found = true;
+			ctx.next();
+		},
+		LetDirective(node: AST.LetDirective) {
+			if (node.expression === null && node.name === name) found = true;
+		}
+	});
+	return found;
 };
 
 /** The identifiers and destructuring patterns that a script's top-level statement declares. */
@@ -289,6 +307,14 @@ const get_declared_ids = (
 	if (!node) return [];
 	if (node.type === 'VariableDeclaration') return node.declarations.map((d) => d.id);
 	if (node.type === 'ImportDeclaration') return node.specifiers.map((s) => s.local);
+	// a legacy `$: name = value` declares `name` when nothing else does
+	if (node.type === 'LabeledStatement') {
+		return node.label.name === '$' &&
+			node.body.type === 'ExpressionStatement' &&
+			node.body.expression.type === 'AssignmentExpression'
+			? [node.body.expression.left]
+			: [];
+	}
 	// functions and classes, and TypeScript's own declarations, such as enums
 	return 'id' in node ? [node.id] : [];
 };

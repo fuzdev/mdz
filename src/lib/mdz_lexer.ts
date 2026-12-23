@@ -316,7 +316,7 @@ export class MdzLexer {
 	 */
 	#list_run_strip: boolean = false;
 	/**
-	 * Whether `#tokenize_text` is in a table cell. `#max_search_index` is then a hard stop,
+	 * Whether `#tokenize_text` is in a table cell. `#block_end` is then a hard stop,
 	 * since the cell ends mid-line, and `\|` unescapes to a literal pipe.
 	 */
 	#in_table_cell: boolean = false;
@@ -1957,7 +1957,7 @@ export class MdzLexer {
 		let part_start = start;
 
 		const scan_end = this.#in_table_cell
-			? Math.min(this.#max_search_index, this.#text.length)
+			? Math.min(this.#block_end, this.#text.length)
 			: this.#text.length;
 
 		while (this.#index < scan_end) {
@@ -1981,7 +1981,7 @@ export class MdzLexer {
 				// `\|` is a literal pipe — the only mdz escape, scoped to table cells
 				if (
 					this.#in_table_cell &&
-					this.#index + 1 < this.#max_search_index &&
+					this.#index + 1 < this.#block_end &&
 					this.#text.charCodeAt(this.#index + 1) === PIPE
 				) {
 					(parts ??= []).push(this.#text.slice(part_start, this.#index));
@@ -1996,7 +1996,7 @@ export class MdzLexer {
 
 			if ((char_class & TEXT_CLASS_NEWLINE) !== 0) {
 				if (this.#list_run_strip) {
-					if (this.#index >= this.#max_search_index) break; // the run's terminator
+					if (this.#index >= this.#block_end) break; // the run's terminator
 					// soft break: keep the newline, strip the next line's leading
 					// whitespace (structural indent, never content)
 					this.#index++;

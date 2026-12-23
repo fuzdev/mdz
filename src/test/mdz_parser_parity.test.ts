@@ -932,6 +932,51 @@ describe('mdz parser parity', () => {
 		}
 	});
 
+	describe('list item with a discarded paragraph', () => {
+		const inputs = [
+			'- a\n-\n  \f',
+			'- a\n-\n  \v\n- b',
+			'- a\n-\n  \f\n\n  b',
+			'- a\n-\n  b\n\n  \f',
+			'- a\n-\n  > b\n\n  \f',
+			'1. a\n2.\n  \f\n\nb',
+			'> - a\n> -\n>   \f'
+		];
+		for (const input of inputs) {
+			test(`matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				const expected = mdz_parse(input);
+				assert.deepEqual(stream_parse_text(input), expected);
+				for (const chunk_size of [1, 2, 3, 5]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), expected, `${chunk_size}`);
+				}
+			});
+		}
+	});
+
+	describe('held tag names', () => {
+		// long enough that whole chunks are only name chars or spaces
+		const name = 'abcdefgh-ijklmnop';
+		const inputs = [
+			`<${name}>x</${name}> y`,
+			`<${name}          b="1">x</${name}>`,
+			`<a ${name}="1">x</a>`,
+			`<a ${name}\nb`,
+			`x <${name}`,
+			`<b>x</${name}</b>`,
+			`> <${name}>x</${name}>\n> y`,
+			`- <${name}>x</${name}>\n- y`,
+			`# <${name}>x</${name}>\ny`
+		];
+		for (const input of inputs) {
+			test(`matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				const expected = mdz_parse(input);
+				for (const chunk_size of [1, 2, 3, 5, input.length]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), expected, `${chunk_size}`);
+				}
+			});
+		}
+	});
+
 	describe('attribute offsets', () => {
 		const attribute_sources = (nodes: Array<MdzNode>, source: string): Array<string> =>
 			nodes.flatMap((n) => [

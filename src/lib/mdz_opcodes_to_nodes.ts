@@ -396,8 +396,7 @@ const build_node = (frame: StackFrame, frame_children: Array<MdzNode>): MdzNode 
 
 		case 'ListItem': {
 			const children = mdz_merge_adjacent_text(frame_children);
-			// a childless item is an empty one. Its close carries the marker end, unless a
-			// paragraph in it was discarded
+			// a childless item is an empty one, whose close carries the marker end
 			const end = children.length > 0 ? children[children.length - 1]!.end : frame.end!;
 			if (frame.number !== undefined) {
 				return { type: 'ListItem', number: frame.number, children, start: frame.start, end };

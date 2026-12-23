@@ -90,9 +90,20 @@ const render_text = (content: string, has_prev: boolean, has_next: boolean): str
 	);
 };
 
-/** An import's local name: the basename of its `.svelte` path. */
-const component_local_name = (import_path: string): string =>
-	import_path.slice(import_path.lastIndexOf('/') + 1).replace(/\.svelte$/, '');
+/**
+ * An import's local name: the basename of its `.svelte` path, made a capitalized identifier, like
+ * `DocsLink` for `docs-link.svelte`. Svelte reads a lowercase tag as an element.
+ */
+const component_local_name = (import_path: string): string => {
+	const name = import_path
+		.slice(import_path.lastIndexOf('/') + 1)
+		.replace(/\.svelte$/, '')
+		.split(/[^$\p{ID_Continue}]+/u)
+		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+		.join('');
+	// a name like `404` or `_code` can't be capitalized
+	return /^\p{Lu}/u.test(name) ? name : `C${name}`;
+};
 
 export interface MdzToSvelteOptions {
 	/**
@@ -129,8 +140,8 @@ export interface MdzToSvelteOptions {
 }
 
 /**
- * The local names of the code renderers' imports: each file's basename, with a number added when
- * a component of another path has the name.
+ * The local names of the code renderers' imports (see `component_local_name`), with a number added
+ * when a component of another path has the name.
  *
  * The names depend on the options alone, not the content, because `svelte_preprocess_mdz` merges
  * the imports of several calls by name.

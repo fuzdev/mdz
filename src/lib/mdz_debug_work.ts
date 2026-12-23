@@ -3,8 +3,8 @@
  * Unlike a timing, the count depends only on the input and the algorithm.
  *
  * Only these scans are counted: the lexer's `#index_of`, the streaming parser's `memo_index_of`,
- * the plain-text runs of both, and the streaming parser's search for a closing tag's opener, which
- * counts one for each stack frame.
+ * the plain-text runs of both, and in the streaming parser the names and spaces of tags and the
+ * search for a closing tag's opener, which counts one for each stack frame.
  *
  * It's off until `mdz_debug_work_reset` turns it on. It isn't tied to `DEV`, which would leave it
  * counting in ordinary development.

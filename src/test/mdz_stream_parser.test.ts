@@ -1165,6 +1165,39 @@ describe('MdzStreamParser held line starts', () => {
 	});
 });
 
+describe('MdzStreamParser held tag names', () => {
+	test('text after a held tag name streams once the tag opens', () => {
+		const parser = new MdzStreamParser();
+		parser.feed('<b');
+		assert.lengthOf(parser.take_opcodes(), 0);
+		parser.feed('>');
+		parser.take_opcodes();
+		parser.feed('hello');
+		assert.deepEqual(
+			parser.take_opcodes().map((o) => o.type === 'text' && o.content),
+			['hello']
+		);
+	});
+});
+
+describe('MdzStreamParser empty list item', () => {
+	test('closes past a kept paragraph, and at its marker after a discarded one', () => {
+		for (const [input, end] of [
+			['- a\n-\n  b', 9],
+			['- a\n-\n  \f', 5]
+		] as const) {
+			const ops = collect_opcodes(input);
+			const items = ops.filter(
+				(o): o is MdzOpcodeOpen => o.type === 'open' && o.node_type === 'ListItem'
+			);
+			const close = ops.find(
+				(o): o is MdzOpcodeClose => o.type === 'close' && o.id === items[1]!.id
+			);
+			assert.equal(close!.end, end, input);
+		}
+	});
+});
+
 describe('MdzStreamParser fixture comparison', () => {
 	test('all fixtures match (one-shot feed)', () => {
 		for (const fixture of fixtures) {

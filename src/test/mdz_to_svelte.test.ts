@@ -825,6 +825,30 @@ describe('import names', () => {
 		assert.include(result.markup, "<Code_3 lang={'ts'} content={'a'} />");
 	});
 
+	test('makes a filename a component name', () => {
+		for (const [filename, name] of [
+			['code', 'Code'],
+			['docs-link', 'DocsLink'],
+			['docs_link', 'Docs_link'],
+			['a.b', 'AB'],
+			['404', 'C404'],
+			['_code', 'C_code'],
+			['DocsLink', 'DocsLink'],
+			['Docs_Link2', 'Docs_Link2']
+		] as const) {
+			const path = `#lib/${filename}.svelte`;
+			const result = convert(
+				`\`b\`\n\n${codeblock}`,
+				{},
+				{},
+				{ code_component_import: path, codeblock_component_import: path }
+			);
+			assert.deepEqual([...result.imports], [[name, { path, kind: 'default' }]]);
+			assert.include(result.markup, `<${name} reference={'b'} />`);
+			assert.include(result.markup, `<${name} lang={'ts'} content={'a'} />`);
+		}
+	});
+
 	test('names an import the same whichever tags the content has', () => {
 		const result = convert(
 			codeblock,

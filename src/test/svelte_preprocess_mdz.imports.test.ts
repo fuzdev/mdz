@@ -192,6 +192,44 @@ describe('import name clashes', () => {
 {/snippet}`);
 	});
 
+	test('leaves the usage when an `{#each}` index or `let:` directive has the name', async () => {
+		await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+{#each [1] as _, resolve}
+	<Mdz content="[a](/b)" />
+{/each}`);
+		await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+	import X from './X.svelte';
+</script>
+
+<X let:resolve><Mdz content="[a](/b)" /></X>`);
+	});
+
+	test('compiles when a `let:` directive renames the name', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	${MDZ_IMPORT}
+	import X from './X.svelte';
+</script>
+
+<X let:resolve={a}><Mdz content="[a](/b)" />{a}</X>`);
+		assert.include(result, "import {resolve} from '$app/paths';");
+	});
+
+	test('leaves the usage when a legacy `$:` declares the name', async () => {
+		for (const line of ['$: resolve = a;', '$: ({ resolve } = a);']) {
+			await assert_unchanged(`<script>
+	${MDZ_IMPORT}
+	export let a;
+	${line}
+</script>
+
+<Mdz content="[a](/b)" />`);
+		}
+	});
+
 	test('leaves only the usage that clashes', async () => {
 		const result = await run_preprocess(`<script lang="ts">
 	${MDZ_IMPORT}

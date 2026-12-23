@@ -68,6 +68,7 @@ import {
 	create_state,
 	emit,
 	extend_line_start_hold,
+	extend_run_hold,
 	find_open,
 	flush_text,
 	handle_paragraph_break,
@@ -163,8 +164,9 @@ export class MdzStreamParser {
 
 /** Feed a chunk to a parser state — the body of `MdzStreamParser#feed`. */
 const feed_state = (state: MdzStreamParserState, chunk: string): void => {
-	if (extend_line_start_hold(state, chunk)) return;
+	if (extend_line_start_hold(state, chunk) || extend_run_hold(state, chunk)) return;
 	state.line_start_hold = null;
+	state.run_hold = null;
 	state.buffer += chunk;
 	process_loop(state, false);
 	// flush any accumulated text so the renderer shows it immediately

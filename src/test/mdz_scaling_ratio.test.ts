@@ -160,4 +160,29 @@ describe('parser scan work is sub-quadratic (deterministic)', () => {
 			(input) => stream_work(input, 64)
 		);
 	});
+
+	test('streaming: hold-line attribute value after another (buffer_index_of memo)', () => {
+		// each retry of the held tag searches for the first value's closing quote again, which
+		// must not discard what is known about the second's
+		assert_subquadratic(
+			'hold second attribute value',
+			[4000, 8000, 16000].map((chars) => '<a x="1" y="' + 'z'.repeat(chars)),
+			(input) => stream_work(input, 64)
+		);
+	});
+
+	test('streaming: hold-line tag names (`extend_run_hold`)', () => {
+		for (const start of ['<', '<a ', '<b>x</', '> <', '- <']) {
+			assert_subquadratic(
+				`hold name after ${start}`,
+				[4000, 8000, 16000].map((chars) => start + 'a'.repeat(chars)),
+				(input) => stream_work(input, 64)
+			);
+		}
+		assert_subquadratic(
+			'hold spaces in a tag',
+			[4000, 8000, 16000].map((chars) => '<a' + ' '.repeat(chars)),
+			(input) => stream_work(input, 64)
+		);
+	});
 });

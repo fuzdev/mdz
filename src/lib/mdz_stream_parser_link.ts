@@ -172,6 +172,26 @@ export const try_complete_link = (state: MdzStreamParserState, link_stack_idx: n
 
 // -- Tags --
 
+/** The end of the run of tag name chars at `from`, which can be the end of the buffer. */
+const scan_tag_name = (state: MdzStreamParserState, from: number): number => {
+	const { buffer } = state;
+	let i = from;
+	while (i < buffer.length && is_tag_name_char(buffer.charCodeAt(i))) i++;
+	if (mdz_debug_work.enabled) mdz_debug_work.total += i - from;
+	return i;
+};
+
+const is_space = (char_code: number): boolean => char_code === SPACE;
+
+/** Holds at the end of the buffer, inside a run that `extends_run` chars can only lengthen. */
+const hold_run = (
+	state: MdzStreamParserState,
+	extends_run: (char_code: number) => boolean
+): 'need_more' => {
+	state.run_hold = extends_run;
+	return 'need_more';
+};
+
 /** @nodocs */
 export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 	const start = state.pos;
@@ -197,32 +217,29 @@ export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 	}
 
 	// collect tag name
-	// TODO the name/whitespace scans rescan from `start` on every held retry
-	// of an unclosed tag's open tail — needs a hold watermark; a length cap would
-	// diverge from the sync parser on pathological multi-KB "tag names"
 	const name_start = i;
-	while (i < state.buffer.length && is_tag_name_char(state.buffer.charCodeAt(i))) {
-		i++;
-	}
-	if (i >= state.buffer.length) return 'need_more';
+	i = scan_tag_name(state, i);
+	if (i >= state.buffer.length) return hold_run(state, is_tag_name_char);
 
 	const name = state.buffer.slice(name_start, i);
 
 	// Attribute loop: consume space-separated attributes until `/>` or `>`.
-	// This widens the held-tag-open rescan surface (the TODO above) with the
-	// attribute/value text — still line-bounded, since a newline anywhere aborts
-	// the whole tag (`not_match`). Every buffer-end point holds (`need_more`) so
-	// the same tree is produced regardless of where feeds split.
+	// Every buffer-end point holds (`need_more`) so the same tree is produced
+	// regardless of where feeds split.
+	// TODO a held retry scans the tag again from `start`, unless `run_hold` skips it, so
+	// many attributes in small chunks are quadratic in the length of the tag, which a
+	// newline ends
 	const attributes: Array<MdzAttribute> = [];
 	const seen = new Set<string>();
 	for (;;) {
 		// skip a run of literal spaces only (tabs/newlines are not SPACE)
-		let had_space = false;
+		const space_start = i;
 		while (i < state.buffer.length && state.buffer.charCodeAt(i) === SPACE) {
 			i++;
-			had_space = true;
 		}
-		if (i >= state.buffer.length) return 'need_more';
+		const had_space = i > space_start;
+		if (mdz_debug_work.enabled) mdz_debug_work.total += i - space_start;
+		if (i >= state.buffer.length) return hold_run(state, is_space);
 
 		const c = state.buffer.charCodeAt(i);
 		// `/>` or `>` ends the open tag — break to the existing self-close / commit
@@ -234,11 +251,8 @@ export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 
 		// collect the attribute name (same grammar as tag names)
 		const attr_start = i;
-		i++; // first char already passed is_letter
-		while (i < state.buffer.length && is_tag_name_char(state.buffer.charCodeAt(i))) {
-			i++;
-		}
-		if (i >= state.buffer.length) return 'need_more'; // mid-name — could still grow
+		i = scan_tag_name(state, i);
+		if (i >= state.buffer.length) return hold_run(state, is_tag_name_char);
 		const attr_name = state.buffer.slice(attr_start, i);
 		// duplicate names are ambiguous (Svelte compile-errors) → literal tag
 		if (seen.has(attr_name)) return 'not_match';
@@ -331,10 +345,8 @@ export const try_close_tag = (state: MdzStreamParserState): TryResult => {
 
 	// collect tag name
 	const name_start = i;
-	while (i < state.buffer.length && is_tag_name_char(state.buffer.charCodeAt(i))) {
-		i++;
-	}
-	if (i >= state.buffer.length) return 'need_more';
+	i = scan_tag_name(state, i);
+	if (i >= state.buffer.length) return hold_run(state, is_tag_name_char);
 	if (state.buffer.charCodeAt(i) !== RIGHT_ANGLE) return 'not_match';
 
 	const name = state.buffer.slice(name_start, i);

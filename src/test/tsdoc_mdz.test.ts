@@ -85,6 +85,24 @@ describe('mdz_from_tsdoc', () => {
 		assert.equal(mdz_from_tsdoc('`unclosed {@link Foo}'), '`unclosed {@link Foo}');
 	});
 
+	test('ends the first word at any whitespace', () => {
+		assert.equal(mdz_from_tsdoc('foo\nbar baz'), '`foo`\nbar baz');
+		assert.equal(mdz_from_tsdoc('foo\tbar'), '`foo`\tbar');
+		assert.equal(mdz_from_tsdoc('foo\n{@link Foo}'), '`foo`\n`Foo`');
+		assert.equal(mdz_from_tsdoc('https://fuz.dev\nfor x'), 'https://fuz.dev\nfor x');
+	});
+
+	test('leaves a first word that holds a backtick unwrapped', () => {
+		assert.equal(mdz_from_tsdoc('a`b`{@link Foo} x'), 'a`b``Foo` x');
+		assert.equal(mdz_from_tsdoc('(`a`) for b'), '(`a`) for b');
+		assert.equal(mdz_from_tsdoc('a`b for c'), 'a`b for c');
+	});
+
+	test('keeps the backticks of a name in a {@link}', () => {
+		assert.equal(mdz_from_tsdoc('{@link `Foo`}'), '`Foo`');
+		assert.equal(mdz_from_tsdoc('see {@link `Foo` } for x'), '`see` `Foo` for x');
+	});
+
 	test('returns empty string for empty input', () => {
 		assert.equal(mdz_from_tsdoc(''), '');
 	});
@@ -141,6 +159,14 @@ describe('mdz_from_tsdoc', () => {
 		assert.equal(
 			mdz_from_tsdoc('{@link https://example.com Example Site}'),
 			'[Example Site](https://example.com)'
+		);
+	});
+
+	test('separates the text of a {@link} from its URL at any whitespace', () => {
+		assert.equal(mdz_from_tsdoc('{@link https://fuz.dev\tDocs}'), '[Docs](https://fuz.dev)');
+		assert.equal(
+			mdz_from_tsdoc('{@link https://fuz.dev\nthe docs}'),
+			'[the docs](https://fuz.dev)'
 		);
 	});
 

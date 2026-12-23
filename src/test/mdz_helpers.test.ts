@@ -782,6 +782,29 @@ describe('mdz_resolve_relative_path', () => {
 		assert.equal(mdz_resolve_relative_path('.//bar', '/docs/foo/'), '/docs/foo/bar');
 	});
 
+	test('ends in a slash after a last `.` or `..` segment', () => {
+		for (const [reference, base] of [
+			['.', '/docs/usage/'],
+			['..', '/docs/usage/'],
+			['./..', '/docs/usage/'],
+			['../..', '/docs/usage/'],
+			['./a/.', '/docs/usage/'],
+			['./a/..', '/docs/usage/'],
+			['..?x=1', '/docs/usage/'],
+			['..#x', '/docs/usage/'],
+			['..', '/'],
+			['./a..', '/docs/usage/'],
+			['./...', '/docs/usage/']
+		] as const) {
+			const url = new URL(reference, 'https://fuz.dev' + base);
+			assert.equal(
+				mdz_resolve_relative_path(reference, base),
+				url.pathname + url.search + url.hash,
+				reference
+			);
+		}
+	});
+
 	test('keeps a query or fragment as written', () => {
 		for (const [reference, base, expected] of [
 			['./a?x=/../b', '/d', '/d/a?x=/../b'],

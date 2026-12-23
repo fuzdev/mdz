@@ -49,7 +49,10 @@ export interface StackEntry {
 	delimiter: string;
 	/** Set for `Element` and `Component` only. */
 	tag_name: string | undefined;
-	/** Whether anything was emitted inside. Accumulated text counts only after `flush_text`. */
+	/**
+	 * Whether anything was emitted inside. Accumulated text counts only after `flush_text`, and a
+	 * `Paragraph` only once it closes, since it can be discarded.
+	 */
 	has_children: boolean;
 	/** Tracked for `Paragraph` only, which is discarded at its close when this is `false`. */
 	has_non_whitespace_content: boolean;
@@ -286,6 +289,11 @@ export interface MdzStreamParserState {
 	last_text_id: MdzNodeId | null;
 	/** The hold recorded by `hold_line_start`, for `extend_line_start_hold`. `null` for any other. */
 	line_start_hold: LineStartHold | null;
+	/**
+	 * Which chars leave the held end of the buffer undecided, for `extend_run_hold`. `null` when
+	 * that isn't known.
+	 */
+	run_hold: ((char_code: number) => boolean) | null;
 	/** Whether the text of `last_text_id` ends in a newline that can still be trimmed. */
 	last_text_ended_with_newline: boolean;
 	/**
@@ -333,6 +341,7 @@ export const create_state = (block_depth: number = 0): MdzStreamParserState => (
 	paragraph_stack_idx: -1,
 	last_text_id: null,
 	line_start_hold: null,
+	run_hold: null,
 	last_text_ended_with_newline: false,
 	last_text_was_singleton_newline: false
 });
@@ -389,6 +398,22 @@ export const extend_line_start_hold = (state: MdzStreamParserState, chunk: strin
 		last = c;
 	}
 	hold.tail = (hold.tail + chunk).slice(-2);
+	state.buffer += chunk;
+	return true;
+};
+
+/**
+ * Adds `chunk` to the buffer when every char of it extends the current `run_hold`, and returns
+ * whether it did. Like `extend_line_start_hold`, for a tag held inside a name or a run of spaces.
+ *
+ * @nodocs
+ */
+export const extend_run_hold = (state: MdzStreamParserState, chunk: string): boolean => {
+	const extends_run = state.run_hold;
+	if (extends_run === null) return false;
+	for (let i = 0; i < chunk.length; i++) {
+		if (!extends_run(chunk.charCodeAt(i))) return false;
+	}
 	state.buffer += chunk;
 	return true;
 };
@@ -495,7 +520,8 @@ const seal_text_run = (state: MdzStreamParserState): void => {
  *
  * A held candidate searches for its closer again on every chunk. When the last search for the needle
  * started no later than `from` and found nothing, only the text appended since is scanned, starting
- * `needle.length - 1` back to catch a needle split between chunks.
+ * `needle.length - 1` back to catch a needle split between chunks. When it started after `from`,
+ * the text before its start is scanned first, and a needle found there leaves the memo as it is.
  */
 const memo_index_of = (
 	state: MdzStreamParserState,
@@ -521,6 +547,14 @@ const memo_index_of = (
 			return result;
 		}
 		// found result already behind `from` — fall through to a fresh scan
+	} else {
+		const memo_from = memo.from - state.base_offset;
+		// the slice ends where a match would have to start at or after `memo_from`
+		const early = state.buffer.slice(from, memo_from + needle.length - 1).indexOf(needle);
+		if (mdz_debug_work.enabled) {
+			mdz_debug_work.total += early === -1 ? memo_from - from : early;
+		}
+		return early === -1 ? memo_index_of(state, memo, needle, memo_from) : from + early;
 	}
 	const result = state.buffer.indexOf(needle, from);
 	if (mdz_debug_work.enabled) {
@@ -583,7 +617,8 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 		// opening a child container counts as content for the parent
 		const parent = state.stack[state.stack.length - 1];
 		if (parent) {
-			parent.has_children = true;
+			// `close_paragraph` marks the parent of a paragraph that isn't discarded
+			if (op.node_type !== 'Paragraph') parent.has_children = true;
 			mark_paragraph_non_whitespace(state);
 		}
 	} else if (op.type === 'wrap') {
@@ -835,6 +870,8 @@ export const close_paragraph = (state: MdzStreamParserState): void => {
 			revert_above(state, i);
 			const entry = pop_stack_entry(state);
 			const discard = !entry.has_non_whitespace_content;
+			const parent = state.stack[state.stack.length - 1];
+			if (parent && !discard) parent.has_children = true;
 			emit(
 				state,
 				discard

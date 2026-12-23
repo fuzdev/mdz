@@ -933,7 +933,7 @@ export const mdz_format_unregistered_attributes = (attributes: Array<MdzAttribut
  * @param base - an absolute path, like `/docs/usage/`. It's treated as a directory with or
  *   without the trailing slash, and an empty string is the root
  * @returns the absolute path, like `/docs/usage/grammar`. It ends in `/` only when the reference's
- *   path does or it's the root
+ *   path ends in `/` or in a `.` or `..` segment, or it's the root
  */
 export const mdz_resolve_relative_path = (reference: string, base: string): string => {
 	const segments = base.split('/');
@@ -951,7 +951,8 @@ export const mdz_resolve_relative_path = (reference: string, base: string): stri
 			segments.push(segment);
 		}
 	}
-	if (path.endsWith('/')) segments.push('');
+	// a last `.` or `..` names a directory, as in `new URL` (RFC 3986 §5.2.4)
+	if (/(?:^|\/)\.{1,2}$|\/$/.test(path)) segments.push('');
 	return (segments.join('/') || '/') + suffix;
 };
 
