@@ -105,8 +105,7 @@ export const process_table_line = (state: MdzStreamParserState, forced: boolean)
 	}
 
 	const row_start = state.pos;
-	// a body row must start with `|` at column 0; anything else ends the table
-	// (decided without waiting for the line's newline)
+	// decided without waiting for the line's newline
 	if (state.buffer.charCodeAt(row_start) !== PIPE) {
 		close_table(state);
 		return true;
@@ -134,7 +133,7 @@ export const process_table_line = (state: MdzStreamParserState, forced: boolean)
 
 /**
  * The counterpart of `process_table_line` for a table in a list item. A line that isn't indented
- * past the item's marker ends the table too.
+ * past the list level's `indent` ends the table too.
  *
  * Here `pos` stays on the newline before the next row. When the table closes, `process_list_line`
  * starts from that newline and classifies the line that ended it.
@@ -151,8 +150,6 @@ const process_table_line_in_item = (
 		}
 		return false;
 	}
-	// `state.pos` sits on the newline ending the previous row (or the delimiter);
-	// the candidate next row is the line after it
 	const line_start = state.pos + 1;
 	let j = line_start;
 	while (j < state.buffer.length && is_line_whitespace(state.buffer.charCodeAt(j))) {
@@ -167,9 +164,7 @@ const process_table_line_in_item = (
 		return false; // indent-only / incomplete line — hold
 	}
 	if (j - line_start <= item_indent || state.buffer.charCodeAt(j) !== PIPE) {
-		// a dedent to the marker (or shallower), a blank line, or a non-pipe line
-		// ends the table; the cursor stays on the row-boundary newline so the
-		// list resumes via its newline handler
+		// a line no deeper than the level's `indent`, a blank line, or a non-pipe line
 		close_table(state);
 		return true;
 	}
@@ -197,15 +192,17 @@ export const close_table = (state: MdzStreamParserState): void => {
 	state.table = null;
 	state.active_text_id = null;
 	if (item_indent === null) {
-		// top-level: the trailing newline + any blank lines absorb at the loop top
+		// top-level: blank lines after the table are dropped at the loop top
 		state.skip_blank_lines = true;
 	}
-	// in-item: the cursor is left on a row-boundary newline (or EOF). The list's
-	// newline handler re-classifies the following line; at EOF, `finish` closes
-	// the list. No skip_blank_lines — the list owns blank-line containment.
+	// in an item, the list handles the blank lines
 };
 
-/** The header and delimiter rows matched by `match_table_in_item_head`. Positions are local. */
+/**
+ * The header and delimiter rows matched by `match_table_in_item_head`. Positions are local.
+ *
+ * @nodocs
+ */
 export interface TableInItemHead {
 	header_cells: Array<{ start: number; end: number }>;
 	header_end: number;
@@ -218,8 +215,8 @@ export interface TableInItemHead {
  * delimiter line isn't complete, and `null` when there is no table.
  *
  * @param header_first - local position of the header row, past its indent
- * @param marker_indent - the item's marker indent, which the delimiter row must be indented past.
- *   The caller has checked the header row
+ * @param marker_indent - the `indent` of the item's list level. The delimiter row must be indented
+ *   past it. The caller has checked that the header row is
  * @nodocs
  */
 export const match_table_in_item_head = (
@@ -279,14 +276,11 @@ export const open_table_in_item = (
 		cell_parser: new MdzTableCellParser(state.buffer, state.block_depth)
 	};
 	emit_table_row(state, head.header_cells, true, header_first, head.header_end);
-	// leave the cursor on the delimiter's newline (or EOF) — the in-item body-row
-	// handler reads from the line after it and hands back on this same convention
 	state.pos = head.delim_end;
 	state.column = 0;
 	state.prev_char = NEWLINE;
 };
 
-/** Emit one table row: open, each cell, close. */
 const emit_table_row = (
 	state: MdzStreamParserState,
 	cells: Array<{ start: number; end: number }>,
@@ -311,10 +305,6 @@ const emit_table_row = (
 	state.active_text_id = null;
 };
 
-/**
- * Emit one cell: open, its inline content (parsed with the sync reference over
- * the fully-buffered span via the row's shared `cell_parser`), close.
- */
 const emit_table_cell = (
 	state: MdzStreamParserState,
 	cell_parser: MdzTableCellParser,
@@ -331,9 +321,7 @@ const emit_table_cell = (
 	state.active_text_id = null;
 };
 
-/**
- * Replays a cell's parsed nodes as opcodes, with their positions converted to global offsets.
- */
+/** Replays a cell's parsed nodes as opcodes, with their positions converted to global offsets. */
 const emit_inline_nodes = (state: MdzStreamParserState, nodes: Array<MdzNode>): void => {
 	for (const node of nodes) {
 		switch (node.type) {
