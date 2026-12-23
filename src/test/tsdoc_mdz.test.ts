@@ -52,6 +52,39 @@ describe('mdz_from_tsdoc', () => {
 		assert.equal(mdz_from_tsdoc('{@link SomeType'), '`{@link` SomeType');
 	});
 
+	test('leaves a {@link} that holds a brace unconverted', () => {
+		assert.equal(mdz_from_tsdoc('{@link Foo<{a: 1}>} x'), '`{@link` Foo<{a: 1}>} x');
+	});
+
+	test('converts a {@link} followed by a description', () => {
+		assert.equal(mdz_from_tsdoc('{@link Foo} for x'), '`Foo` for x');
+		assert.equal(
+			mdz_from_tsdoc('{@link https://fuz.dev|Docs} for x'),
+			'[Docs](https://fuz.dev) for x'
+		);
+		assert.equal(mdz_from_tsdoc('{@link https://fuz.dev} for x'), 'https://fuz.dev for x');
+	});
+
+	test('converts several {@link}s and keeps the text between them', () => {
+		assert.equal(mdz_from_tsdoc('{@link Foo}, {@see Bar} and baz'), '`Foo`, `Bar` and baz');
+		assert.equal(mdz_from_tsdoc('({@link Foo}) for x'), '(`Foo`) for x');
+	});
+
+	test('converts a {@link} in the description of another reference', () => {
+		assert.equal(mdz_from_tsdoc('foo.ts for {@link Foo}'), '`foo.ts` for `Foo`');
+		assert.equal(mdz_from_tsdoc('`a` for {@link Foo}'), '`a` for `Foo`');
+		assert.equal(
+			mdz_from_tsdoc('[a](https://fuz.dev) for {@link Foo}'),
+			'[a](https://fuz.dev) for `Foo`'
+		);
+		assert.equal(mdz_from_tsdoc('https://fuz.dev for {@link Foo}'), 'https://fuz.dev for `Foo`');
+	});
+
+	test('leaves a {@link} in or after an unclosed backtick as written', () => {
+		assert.equal(mdz_from_tsdoc('foo for `{@link Foo}`'), '`foo` for `{@link Foo}`');
+		assert.equal(mdz_from_tsdoc('`unclosed {@link Foo}'), '`unclosed {@link Foo}');
+	});
+
 	test('returns empty string for empty input', () => {
 		assert.equal(mdz_from_tsdoc(''), '');
 	});

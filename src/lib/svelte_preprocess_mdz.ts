@@ -6,16 +6,16 @@
  * time, through top-level `const`s included. A ternary of up to ten results, all resolving,
  * compiles to `{#if}` blocks. Any other usage is left as it is, for the runtime, and so is one with
  * a spread attribute, a dynamic `base` or `inline`, `source_offsets` set to anything but a literal
- * `false`, or a tag that the options don't register.
+ * `false`, a tag that the options don't register, or markup whose imports need a name that the file
+ * uses for something else.
  *
  * These can differ from the runtime:
  *
  * - An enclosing `MdzRoot` isn't seen, so mirror its components, elements, and code renderers in
  *   the options. A relative link resolves only against a static `base` on the `Mdz` itself.
- * - A `const` is matched by name alone. A template variable that shadows one, like an `{#each}`
- *   item, compiles to the `const`'s value.
- * - An import the markup needs is skipped when the instance script already imports its name,
- *   even from another path, so that component renders instead.
+ * - Names are matched without regard to scope. A template variable that shadows a `const`, like an
+ *   `{#each}` item, compiles to the `const`'s value. One that shadows an import the file already
+ *   has is what the compiled markup uses.
  * - A registered component that throws isn't contained (see `mdz_to_svelte.ts`).
  *
  * @module
@@ -90,16 +90,14 @@ export interface SveltePreprocessMdzOptions {
 	/**
 	 * Import path of the component for inline code, which receives `reference`. When omitted,
 	 * inline code compiles to `<code>`. Set it to `@fuzdev/fuz_ui/DocsLink.svelte` to link
-	 * backticked identifiers to their API docs. Its filename can't match another component's (see
-	 * `MdzToSvelteOptions`).
+	 * backticked identifiers to their API docs.
 	 */
 	code_component_import?: string;
 
 	/**
 	 * Import path of the component for code blocks, which receives `lang` and `content`. When
 	 * omitted, they compile to `<pre><code>`. Set it to `@fuzdev/fuz_code/Code.svelte` for
-	 * syntax highlighting. Its filename can't match another component's (see
-	 * `MdzToSvelteOptions`).
+	 * syntax highlighting.
 	 */
 	codeblock_component_import?: string;
 
@@ -156,7 +154,7 @@ export const svelte_preprocess_mdz = (
 			}
 
 			// Check for MdzPrecompiled name collision
-			if (has_name_collision(ast, compiled_component_import)) {
+			if (has_name_clash(ast, PRECOMPILED_NAME, compiled_component_import, 'default')) {
 				return { code: content };
 			}
 
@@ -168,6 +166,7 @@ export const svelte_preprocess_mdz = (
 				ast,
 				mdz_names,
 				{
+					ast,
 					components,
 					elements,
 					filename,
@@ -196,7 +195,8 @@ export const svelte_preprocess_mdz = (
 				ast,
 				mdz_names,
 				total_usages,
-				transformed_usages
+				transformed_usages,
+				transformations
 			);
 
 			// Add required imports and remove unused Mdz imports
@@ -237,6 +237,7 @@ interface FindMdzUsagesResult {
 }
 
 interface FindMdzUsagesContext {
+	ast: AST.Root;
 	components: Record<string, MdzComponentImport>;
 	elements: Record<string, boolean>;
 	filename: string | undefined;
@@ -247,21 +248,48 @@ interface FindMdzUsagesContext {
 	codeblock_component_import: string | undefined;
 }
 
-/** Whether the file imports something else as `MdzPrecompiled`, in which case it's left alone. */
-const has_name_collision = (ast: AST.Root, compiled_component_import: string): boolean => {
+/**
+ * Whether adding an import named `name` could clash with the file. An import already there of the
+ * same export is no clash. Otherwise a top-level declaration of the name in either script is one,
+ * and so is any identifier of the name in the template, which could be a snippet parameter or an
+ * `{#each}` item.
+ */
+const has_name_clash = (
+	ast: AST.Root,
+	name: string,
+	path: string,
+	kind: PreprocessImportInfo['kind']
+): boolean => {
+	const existing = resolve_component_names(ast, [path]).get(name);
+	if (existing) {
+		const { specifier } = existing;
+		const imported =
+			specifier.type === 'ImportDefaultSpecifier'
+				? 'default'
+				: specifier.imported.type === 'Identifier'
+					? specifier.imported.name
+					: specifier.imported.value;
+		return imported !== (kind === 'default' ? 'default' : name);
+	}
 	for (const script of [ast.instance, ast.module]) {
 		if (!script) continue;
 		for (const node of script.content.body) {
-			if (node.type !== 'ImportDeclaration') continue;
-			const source_path = node.source.value as string;
-			for (const spec of node.specifiers) {
-				if (spec.local.name === PRECOMPILED_NAME && source_path !== compiled_component_import) {
-					return true;
-				}
-			}
+			const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+			if (has_identifier_in_tree(get_declared_ids(declaration), name)) return true;
 		}
 	}
-	return false;
+	return has_identifier_in_tree(ast.fragment, name);
+};
+
+/** The identifiers and destructuring patterns that a script's top-level statement declares. */
+const get_declared_ids = (
+	node: AST.Script['content']['body'][number] | null | undefined
+): Array<unknown> => {
+	if (!node) return [];
+	if (node.type === 'VariableDeclaration') return node.declarations.map((d) => d.id);
+	if (node.type === 'ImportDeclaration') return node.specifiers.map((s) => s.local);
+	// functions and classes, and TypeScript's own declarations, such as enums
+	return 'id' in node ? [node.id] : [];
 };
 
 /** Collects the names of the static bindings that an attribute's value was resolved from. */
@@ -308,7 +336,8 @@ const extract_static_boolean = (value: AST.Attribute['value']): boolean | null =
 
 /**
  * Parses and renders a static mdz string. Returns `null` to leave the usage for the runtime,
- * when it fails (reported through `on_error`) or has an unconfigured tag.
+ * when it fails (reported through `on_error`), has an unconfigured tag, or needs an import whose
+ * name is taken.
  */
 const render_static_mdz = (
 	content: string,
@@ -330,7 +359,11 @@ const render_static_mdz = (
 		handle_preprocess_error(error, '[fuz-mdz]', context.filename, context.on_error);
 		return null;
 	}
-	return result.has_unconfigured_tags ? null : result;
+	if (result.has_unconfigured_tags) return null;
+	for (const [name, { path, kind }] of result.imports) {
+		if (has_name_clash(context.ast, name, path, kind)) return null;
+	}
+	return result;
 };
 
 /** Finds the `Mdz` usages in the template that can be compiled, with the replacement for each. */
@@ -396,7 +429,7 @@ const find_mdz_usages = (
 			const content_value = extract_static_string(content_attr.value, context.bindings);
 			if (content_value !== null) {
 				const result = render_static_mdz(content_value, base, inline, context);
-				if (result === null) return; // parse error or unconfigured tags — leave for runtime
+				if (result === null) return; // leave for the runtime
 
 				const consumed = collect_consumed_bindings(content_attr.value, context.bindings);
 				const replacement = build_replacement(node, exclude_attrs, result.markup, context.source);
@@ -425,7 +458,7 @@ const find_mdz_usages = (
 				[];
 			for (const branch of chain) {
 				const result = render_static_mdz(branch.value, base, inline, context);
-				if (result === null) return; // parse error or unconfigured tags — leave for runtime
+				if (result === null) return; // leave for the runtime
 				branch_results.push({ markup: result.markup, imports: result.imports });
 			}
 
@@ -577,14 +610,15 @@ interface ImportRemovalAction {
 
 /**
  * Finds the `Mdz` imports to remove: those whose template usages were all transformed and that
- * nothing else references. When the declaration imports other names, only the `Mdz` specifier
- * goes.
+ * nothing else references, the compiled markup included. When the declaration imports other
+ * names, only one `Mdz` specifier goes.
  */
 const find_removable_mdz_imports = (
 	ast: AST.Root,
 	mdz_names: Map<string, ResolvedComponentImport>,
 	total_usages: Map<string, number>,
-	transformed_usages: Map<string, number>
+	transformed_usages: Map<string, number>,
+	transformations: Array<MdzTransformation>
 ): Map<string, ImportRemovalAction> => {
 	const removable: Map<string, ImportRemovalAction> = new Map();
 
@@ -594,6 +628,9 @@ const find_removable_mdz_imports = (
 
 		// Only remove if ALL template usages were transformed
 		if (total === 0 || transformed < total) continue;
+
+		// The options can register `Mdz` itself as a component
+		if (transformations.some((t) => t.required_imports.has(name))) continue;
 
 		// Check if identifier is referenced elsewhere in the AST
 		const skip: Set<unknown> = new Set([import_node]);
@@ -613,6 +650,9 @@ const find_removable_mdz_imports = (
 			continue;
 		}
 
+		// One declaration can import `Mdz` under two names, and a second edit would undo the first
+		if ([...removable.values()].some((action) => action.node === import_node)) continue;
+
 		const positioned_node = import_node as PositionedImportDeclaration;
 		if (import_node.specifiers.length === 1) {
 			removable.set(name, { node: positioned_node, kind: 'full' });
@@ -629,11 +669,11 @@ const find_removable_mdz_imports = (
 };
 
 /**
- * Adds the imports that the transformations need, unless the instance script already imports
- * the name, and removes the unused `Mdz` ones.
+ * Adds the imports that the transformations need and neither script has, and removes the unused
+ * `Mdz` ones.
  *
  * An insertion inside a removed range conflicts in `MagicString`. So one removed `Mdz` import
- * is overwritten with the `MdzPrecompiled` line, and new imports next to a trimmed one are
+ * is overwritten with a new import, and new imports next to a trimmed one are
  * written as part of that edit.
  */
 const manage_imports = (
@@ -655,6 +695,12 @@ const manage_imports = (
 	// Always need MdzPrecompiled when transformations occur
 	required.set(PRECOMPILED_NAME, { path: compiled_component_import, kind: 'default' });
 
+	// A name that's taken is the same import, because `has_name_clash` ruled out any other
+	const to_add: Map<string, PreprocessImportInfo> = new Map();
+	for (const [name, info] of required) {
+		if (!resolve_component_names(ast, [info.path]).has(name)) to_add.set(name, info);
+	}
+
 	const script = ast.instance;
 
 	// Separate full removals from partial removals
@@ -671,11 +717,13 @@ const manage_imports = (
 	if (!script) {
 		// No instance script — add one with the required imports. Any `Mdz` import is
 		// in the module script
-		const lines = generate_import_lines(required);
-		if (ast.module) {
-			s.appendLeft(ast.module.end, `\n\n<script lang="ts">\n${lines}\n</script>`);
-		} else {
-			s.prepend(`<script lang="ts">\n${lines}\n</script>\n\n`);
+		if (to_add.size > 0) {
+			const lines = generate_import_lines(to_add);
+			if (ast.module) {
+				s.appendLeft(ast.module.end, `\n\n<script lang="ts">\n${lines}\n</script>`);
+			} else {
+				s.prepend(`<script lang="ts">\n${lines}\n</script>\n\n`);
+			}
 		}
 		// Remove Mdz imports from module script if removable
 		for (const node of full_removals) {
@@ -688,60 +736,30 @@ const manage_imports = (
 		return;
 	}
 
-	// Check existing imports to avoid duplicates, by local name only
-	const existing: Map<string, string> = new Map();
-	for (const node of script.content.body) {
-		if (node.type === 'ImportDeclaration') {
-			const source_path = node.source.value as string;
-			for (const spec of node.specifiers) {
-				existing.set(spec.local.name, source_path);
-			}
-		}
-	}
+	const insert_pos = find_import_insert_position(script);
 
-	const to_add: Map<string, PreprocessImportInfo> = new Map();
-	for (const [name, info] of required) {
-		const existing_path = existing.get(name);
-		if (existing_path === undefined) {
-			to_add.set(name, info);
-		}
-	}
-
-	// Strategy: if we're both adding MdzPrecompiled and removing an Mdz import,
-	// overwrite one full-removable import with the MdzPrecompiled line to avoid
-	// MagicString boundary conflicts. Other imports use normal appendLeft.
+	// Overwrite one full removal with a new import, the one at `insert_pos` if any, because
+	// removing it would drop what `appendLeft` puts there
 	let overwrite_target: PositionedImportDeclaration | null = null;
-	if (to_add.has(PRECOMPILED_NAME) && full_removals.size > 0) {
-		// Pick the first removable import to overwrite
-		overwrite_target = full_removals.values().next().value ?? null;
+	if (to_add.size > 0) {
+		for (const node of full_removals) {
+			if (!overwrite_target || node.end === insert_pos) overwrite_target = node;
+		}
 	}
-
-	// Generate the MdzPrecompiled import line separately if using overwrite
 	if (overwrite_target) {
-		const node_start = overwrite_target.start;
-		const node_end = overwrite_target.end;
-
-		// Find the start of the line (consume leading whitespace)
-		let line_start = node_start;
+		let line_start = overwrite_target.start;
 		while (line_start > 0 && (source[line_start - 1] === '\t' || source[line_start - 1] === ' ')) {
 			line_start--;
 		}
-
-		// Extract indentation from the original import line rather than hardcoding a tab.
-		// The import node's start is after any leading whitespace, so the indentation is
-		// the characters between the line start and the node start.
-		const original_indent = source.slice(line_start, node_start);
-		const precompiled_line = `${original_indent}import ${PRECOMPILED_NAME} from '${compiled_component_import}';`;
-
-		s.overwrite(line_start, node_end, precompiled_line);
-		to_add.delete(PRECOMPILED_NAME);
+		const indent = source.slice(line_start, overwrite_target.start);
+		const precompiled = to_add.get(PRECOMPILED_NAME);
+		const written = new Map(precompiled ? [[PRECOMPILED_NAME, precompiled]] : to_add);
+		s.overwrite(line_start, overwrite_target.end, generate_import_lines(written, indent));
+		for (const name of written.keys()) to_add.delete(name);
 	}
 
-	// When there are partial removals but no full-removal overwrite target,
-	// the appendLeft at find_import_insert_position can conflict with the
-	// partial removal's overwrite (they share the same node.end boundary).
-	// Bundle the new imports into the first partial removal's overwrite instead.
-	const insert_pos = find_import_insert_position(script);
+	// A partial removal that ends at `insert_pos` would drop what `appendLeft` puts there, so it
+	// writes the new imports itself
 	let partial_carrier: ImportRemovalAction | null = null;
 	if (to_add.size > 0 && partial_removals.length > 0) {
 		for (const action of partial_removals) {

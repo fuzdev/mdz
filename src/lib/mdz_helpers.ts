@@ -928,23 +928,22 @@ export const mdz_format_unregistered_attributes = (attributes: Array<MdzAttribut
 
 /**
  * Resolves a relative path against a base path, folding `.` and `..` segments. Excess `..`
- * segments stop at the root.
- *
- * The whole reference is folded, a query or fragment included: `./a?x=/../b` loses its query.
+ * segments stop at the root. A query or fragment in the reference is kept as written.
  *
  * @param reference - a path starting with `./` or `../`
  * @param base - an absolute path, like `/docs/usage/`. It's treated as a directory with or
  *   without the trailing slash, and an empty string is the root
- * @returns the absolute path, like `/docs/usage/grammar`, or an empty string when a reference
- *   with no trailing slash resolves to the root
+ * @returns the absolute path, like `/docs/usage/grammar`, or `/` for the root
  */
 export const mdz_resolve_relative_path = (reference: string, base: string): string => {
 	const segments = base.split('/');
 	// Remove trailing empty from split (e.g., '/docs/usage/' → ['', 'docs', 'usage', ''])
 	// but keep the root segment ([''] from '' base or ['', ''] from '/').
 	if (segments.length > 1 && segments.at(-1) === '') segments.pop();
-	const trailing = reference.endsWith('/');
-	for (const segment of reference.split('/')) {
+	const suffix_index = reference.search(/[?#]/);
+	const path = suffix_index === -1 ? reference : reference.slice(0, suffix_index);
+	const suffix = suffix_index === -1 ? '' : reference.slice(suffix_index);
+	for (const segment of path.split('/')) {
 		if (segment === '.' || segment === '') continue;
 		if (segment === '..') {
 			if (segments.length > 1) segments.pop(); // clamp at root
@@ -952,8 +951,8 @@ export const mdz_resolve_relative_path = (reference: string, base: string): stri
 			segments.push(segment);
 		}
 	}
-	if (trailing) segments.push('');
-	return segments.join('/');
+	if (path.endsWith('/')) segments.push('');
+	return (segments.join('/') || '/') + suffix;
 };
 
 /**
@@ -1000,8 +999,10 @@ export type MdzLinkRender =
  * on `[param]` segments. So it's passed without its leading slashes, which also keeps `//host`
  * under the site's base rather than protocol-relative.
  *
- * @param link_type - `undefined`, as on a streamed link that's still open, classifies as
- *   external
+ * A streamed link that's still open has no reference to classify, and `MdzStreamNodeView` renders
+ * only its children.
+ *
+ * @param link_type - `undefined` classifies as external
  * @param base - the path that relative references resolve against, or `undefined` to leave them
  *   to the browser
  * @nodocs

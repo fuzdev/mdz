@@ -158,7 +158,7 @@ export default defineConfig({
 			<li>the file is excluded via <code>exclude</code></li>
 			<li>no matching import source is found for Mdz</li>
 			<li>the import is <code>import type</code> (not a runtime import)</li>
-			<li><DeclarationLink name="MdzPrecompiled" /> is already imported from a different source</li>
+			<li>the file uses the name <DeclarationLink name="MdzPrecompiled" /> for something else</li>
 			<li>
 				the <code>content</code> prop is dynamic (variable, function call, <code>$state</code>,
 				<code>$derived</code>)
@@ -174,6 +174,10 @@ export default defineConfig({
 			</li>
 			<li>spread attributes are present (<code>{'{'}...props}</code>)</li>
 			<li>content references unconfigured components or elements</li>
+			<li>
+				the rendered content needs an import whose name, like <code>resolve</code>, the file uses
+				for something else
+			</li>
 			<li>a ternary branch has dynamic content or unconfigured tags</li>
 		</ul>
 	</TomeSection>

@@ -117,21 +117,46 @@ export interface MdzToSvelteOptions {
 
 	/**
 	 * Import path of the component for inline code, which receives `reference`. When omitted,
-	 * inline code renders as `<code>`. Its filename can't match another component's (see
-	 * `codeblock_component_import`).
+	 * inline code renders as `<code>`.
 	 */
 	code_component_import?: string;
 
 	/**
 	 * Import path of the component for code blocks, which receives `lang` and `content`. When
 	 * omitted, they render as `<pre><code>`.
-	 *
-	 * The import is named after its file, so `Code.svelte` in two directories clash, whether they
-	 * are for code blocks, for inline code, or in `components`. One then silently replaces the
-	 * other.
 	 */
 	codeblock_component_import?: string;
 }
+
+/**
+ * The local names of the code renderers' imports: each file's basename, with a number added when
+ * a component of another path has the name.
+ *
+ * The names depend on the options alone, not the content, because `svelte_preprocess_mdz` merges
+ * the imports of several calls by name.
+ */
+const resolve_renderer_names = (
+	options: MdzToSvelteOptions
+): { code_name: string; codeblock_name: string } => {
+	const paths: Map<string, string> = new Map();
+	for (const [name, entry] of Object.entries(options.components)) {
+		paths.set(name, typeof entry === 'string' ? entry : entry.path);
+	}
+	const resolve_name = (import_path: string | undefined): string => {
+		if (!import_path) return '';
+		const base_name = component_local_name(import_path);
+		let name = base_name;
+		for (let i = 2; paths.has(name) && paths.get(name) !== import_path; i++) {
+			name = `${base_name}_${i}`;
+		}
+		paths.set(name, import_path);
+		return name;
+	};
+	return {
+		code_name: resolve_name(options.code_component_import),
+		codeblock_name: resolve_name(options.codeblock_component_import)
+	};
+};
 
 /** Renders `MdzNode`s to Svelte markup, along with the imports it needs. */
 export const mdz_to_svelte = (
@@ -140,6 +165,7 @@ export const mdz_to_svelte = (
 ): MdzToSvelteResult => {
 	const { components, elements, base, code_component_import, codeblock_component_import } = options;
 	const imports: Map<string, { path: string; kind: 'default' | 'named' }> = new Map();
+	const { code_name, codeblock_name } = resolve_renderer_names(options);
 	let has_unconfigured_tags = false;
 
 	const render_nodes = (children: Array<MdzNode>): string => {
@@ -155,9 +181,8 @@ export const mdz_to_svelte = (
 				if (!code_component_import) {
 					return `<code>${render_text(node.content, false, false)}</code>`;
 				}
-				const name = component_local_name(code_component_import);
-				imports.set(name, { path: code_component_import, kind: 'default' });
-				return `<${name} reference={'${escape_js_string(node.content)}'} />`;
+				imports.set(code_name, { path: code_component_import, kind: 'default' });
+				return `<${code_name} reference={'${escape_js_string(node.content)}'} />`;
 			}
 
 			case 'Codeblock': {
@@ -166,9 +191,8 @@ export const mdz_to_svelte = (
 				if (!codeblock_component_import) {
 					return `<pre><code>${escape_svelte_text(node.content)}</code></pre>`;
 				}
-				const name = component_local_name(codeblock_component_import);
-				imports.set(name, { path: codeblock_component_import, kind: 'default' });
-				return `<${name} ${lang_attr} content={'${escape_js_string(node.content)}'} />`;
+				imports.set(codeblock_name, { path: codeblock_component_import, kind: 'default' });
+				return `<${codeblock_name} ${lang_attr} content={'${escape_js_string(node.content)}'} />`;
 			}
 
 			case 'Bold':

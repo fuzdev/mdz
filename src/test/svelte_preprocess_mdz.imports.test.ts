@@ -1,4 +1,5 @@
 import { test, assert, describe } from 'vitest';
+import { compile } from 'svelte/compiler';
 
 import {
 	run_preprocess,
@@ -111,6 +112,206 @@ describe('import deduplication', () => {
 			result.includes("import DocsLink from './local/DocsLink.svelte'"),
 			'should keep existing DocsLink import'
 		);
+	});
+});
+
+describe('import name clashes', () => {
+	const MDZ_IMPORT = "import Mdz from '@fuzdev/mdz/Mdz.svelte';";
+
+	const PRECOMPILED_IMPORT = "import MdzPrecompiled from '#lib/MdzPrecompiled.svelte';";
+
+	/** Asserts that `resolve` and `MdzPrecompiled` are each imported once, and `Mdz` isn't. */
+	const assert_resolve_added = (result: string): void => {
+		assert.include(result, "href={resolve('b')}");
+		assert.equal(result.split("import {resolve} from '$app/paths';").length, 2);
+		assert.equal(result.split(PRECOMPILED_IMPORT).length, 2);
+		assert.notInclude(result, MDZ_IMPORT);
+		compile(result, { generate: 'server' });
+	};
+
+	/** Asserts that the file is left for the runtime. */
+	const assert_unchanged = async (input: string): Promise<void> => {
+		assert.equal(await run_preprocess(input), input);
+	};
+
+	test('leaves the usage when the name is imported from another path', async () => {
+		await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+	import Alert from './Alert.svelte';
+</script>
+
+<Mdz content="<Alert>a</Alert>" />`);
+	});
+
+	test('leaves the usage when the path is imported as something else', async () => {
+		for (const line of [
+			"import type Alert from '#lib/Alert.svelte';",
+			"import {Alert} from '#lib/Alert.svelte';",
+			"import * as Alert from '#lib/Alert.svelte';"
+		]) {
+			await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+	${line}
+</script>
+
+<Mdz content="<Alert>a</Alert>" />`);
+		}
+	});
+
+	test('leaves the usage when a script declares the name', async () => {
+		for (const line of [
+			"const resolve = () => 'a';",
+			"const {a: resolve} = {a: 'a'};",
+			'function resolve() {}'
+		]) {
+			await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+	${line}
+</script>
+
+<Mdz content="[a](/b)" />`);
+		}
+		await assert_unchanged(`<script module lang="ts">
+	export const resolve = () => 'a';
+</script>
+
+<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+<Mdz content="[a](/b)" />`);
+	});
+
+	test('leaves the usage when the template declares the name', async () => {
+		await assert_unchanged(`<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+{#snippet a(resolve: string)}
+	<Mdz content="[a](/b)" />{resolve}
+{/snippet}`);
+	});
+
+	test('leaves only the usage that clashes', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	${MDZ_IMPORT}
+	import Alert from './Alert.svelte';
+</script>
+
+<Mdz content="<Alert>a</Alert>" />
+<Mdz content={b ? '<Alert>a</Alert>' : 'c'} />
+<Mdz content="**d**" />`);
+		assert.include(result, MDZ_IMPORT);
+		assert.include(result, '<Mdz content="<Alert>a</Alert>" />');
+		assert.include(result, "<Mdz content={b ? '<Alert>a</Alert>' : 'c'} />");
+		assert.include(result, '<MdzPrecompiled><p><strong>d</strong></p></MdzPrecompiled>');
+	});
+
+	test('compiles when a function in the script has its own variable of the name', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	${MDZ_IMPORT}
+	const a = new Promise((resolve) => resolve(1));
+</script>
+
+<Mdz content="[a](/b)" />`);
+		assert.include(result, "import {resolve} from '$app/paths';");
+		assert.include(result, "href={resolve('b')}");
+	});
+
+	test('reuses an import in the module script', async () => {
+		const module_script = `<script module lang="ts">
+	import {resolve} from '$app/paths';
+	export const a = resolve('/');
+</script>`;
+		for (const input of [
+			`${module_script}
+
+<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+<Mdz content="[a](/b)" />`,
+			`${module_script.replace('\n', `\n\t${MDZ_IMPORT}\n`)}
+
+<Mdz content="[a](/b)" />`
+		]) {
+			const result = await run_preprocess(input);
+			assert.include(result, "href={resolve('b')}");
+			assert.equal(result.match(/import \{resolve\}/g)?.length, 1);
+			compile(result, { generate: 'server' });
+		}
+	});
+
+	test('adds an import when `MdzPrecompiled` is in the module script', async () => {
+		const result = await run_preprocess(`<script module lang="ts">
+	${PRECOMPILED_IMPORT}
+</script>
+
+<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+<Mdz content="[a](/b)" />`);
+		assert_resolve_added(result);
+	});
+
+	test('adds an import when `MdzPrecompiled` is in the instance script', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	${PRECOMPILED_IMPORT}
+	${MDZ_IMPORT}
+</script>
+
+<Mdz content="[a](/b)" />`);
+		assert_resolve_added(result);
+	});
+
+	test('adds an import when two `Mdz` imports are removed', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	${MDZ_IMPORT}
+	import {default as Markdown} from '@fuzdev/mdz/Mdz.svelte';
+</script>
+
+<Mdz content="[a](/b)" />
+<Markdown content="c" />`);
+		assert_resolve_added(result);
+		assert.notInclude(result, 'Markdown');
+	});
+
+	test('adds an import when one declaration has two `Mdz` names', async () => {
+		const result = await run_preprocess(`<script lang="ts">
+	import Mdz, {default as Markdown} from '@fuzdev/mdz/Mdz.svelte';
+</script>
+
+<Mdz content="[a](/b)" />
+<Markdown content="c" />`);
+		assert_resolve_added(result);
+	});
+
+	test('adds no script when the module script has every import', async () => {
+		const result = await run_preprocess(`<script module lang="ts">
+	${MDZ_IMPORT}
+	${PRECOMPILED_IMPORT}
+	import {resolve} from '$app/paths';
+</script>
+
+<Mdz content="[a](/b)" />`);
+		assert.include(result, "href={resolve('b')}");
+		assert.equal(result.match(/<script/g)?.length, 1);
+		compile(result, { generate: 'server' });
+	});
+
+	test('keeps an `Mdz` import that the compiled content uses', async () => {
+		const input = `<script lang="ts">
+	${MDZ_IMPORT}
+</script>
+
+<Mdz content="<Mdz>a</Mdz>" />`;
+		const result = await run_preprocess(input, {
+			...DEFAULT_TEST_OPTIONS,
+			components: { Mdz: '@fuzdev/mdz/Mdz.svelte' }
+		});
+		assert.include(result, '<MdzPrecompiled><Mdz>a</Mdz></MdzPrecompiled>');
+		assert.include(result, MDZ_IMPORT);
 	});
 });
 

@@ -74,3 +74,26 @@ describe('Mdz vs MdzStream SSR parity', () => {
 		assert.deepEqual(failures.slice(0, 5), [], `${failures.length} of ${compared} diverge`);
 	});
 });
+
+describe('streamed links', () => {
+	/** SSR `MdzStream` after feeding `content`, without finishing the stream. */
+	const open_ssr = (content: string): string => {
+		const parser = new MdzStreamParser();
+		parser.feed(content);
+		const state = new MdzStreamState();
+		state.apply_batch(parser.take_opcodes());
+		return ssr_inner_html(render(MdzStream, { props: { stream: state } }).body);
+	};
+
+	test('a link renders only its text until it closes', () => {
+		assert.equal(open_ssr('[a **b** c'), '<p>a <strong>b</strong> c</p>');
+	});
+
+	test('a closed link renders its `<a>` while its paragraph is still open', () => {
+		assert.equal(
+			open_ssr('[a](https://fuz.dev) b'),
+			'<p><a href="https://fuz.dev" target="_blank" rel="noopener">a</a> b</p>'
+		);
+		assert.equal(open_ssr('[a](#b) c'), '<p><a href="#b">a</a> c</p>');
+	});
+});

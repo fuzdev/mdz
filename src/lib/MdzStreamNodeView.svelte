@@ -132,6 +132,9 @@ tree instead of per node. -->
 		<em>{@render render_children(node.children)}</em>
 	{:else if node.type === 'Strikethrough'}
 		<s>{@render render_children(node.children)}</s>
+	{:else if node.type === 'Link' && node.reference === undefined}
+		<!-- still open, so where it leads isn't known yet, or whether it's a link -->
+		{@render render_children(node.children)}
 	{:else if node.type === 'Link'}
 		{@const link = mdz_classify_link(node.reference ?? '', node.link_type, get_mdz_base?.())}
 		{#if link.kind === 'unsafe'}

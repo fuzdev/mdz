@@ -781,6 +781,25 @@ describe('mdz_resolve_relative_path', () => {
 	test('skips internal double slashes', () => {
 		assert.equal(mdz_resolve_relative_path('.//bar', '/docs/foo/'), '/docs/foo/bar');
 	});
+
+	test('keeps a query or fragment as written', () => {
+		for (const [reference, base, expected] of [
+			['./a?x=/../b', '/d', '/d/a?x=/../b'],
+			['./a#x/../y//z', '/d/', '/d/a#x/../y//z'],
+			['./a?x=y/', '/d/', '/d/a?x=y/'],
+			['./a/../b#c?d/', '/d/', '/d/b#c?d/'],
+			['../?x=1', '/d/e/', '/d/?x=1'],
+			['./#x', '/', '/#x']
+		] as const) {
+			assert.equal(mdz_resolve_relative_path(reference, base), expected);
+		}
+	});
+
+	test('returns `/` for the root', () => {
+		assert.equal(mdz_resolve_relative_path('../', '/docs/'), '/');
+		assert.equal(mdz_resolve_relative_path('./..', '/docs/'), '/');
+		assert.equal(mdz_resolve_relative_path('./a/..', ''), '/');
+	});
 });
 
 describe('mdz_classify_link', () => {

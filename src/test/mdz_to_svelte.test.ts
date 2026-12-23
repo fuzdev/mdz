@@ -803,3 +803,48 @@ describe('mdz_to_svelte', () => {
 		});
 	});
 });
+
+describe('import names', () => {
+	const codeblock = '```ts\na\n```';
+
+	test('gives components with one filename their own names', () => {
+		const result = convert(
+			`<Code>a</Code>\n\n\`b\`\n\n${codeblock}`,
+			{ Code: './a/Code.svelte' },
+			{},
+			{
+				code_component_import: './b/Code.svelte',
+				codeblock_component_import: './c/Code.svelte'
+			}
+		);
+		assert_import(result, 'Code', './a/Code.svelte', 'default');
+		assert_import(result, 'Code_2', './b/Code.svelte', 'default');
+		assert_import(result, 'Code_3', './c/Code.svelte', 'default');
+		assert.include(result.markup, '<Code>a</Code>');
+		assert.include(result.markup, "<Code_2 reference={'b'} />");
+		assert.include(result.markup, "<Code_3 lang={'ts'} content={'a'} />");
+	});
+
+	test('names an import the same whichever tags the content has', () => {
+		const result = convert(
+			codeblock,
+			{},
+			{},
+			{
+				code_component_import: './b/Code.svelte',
+				codeblock_component_import: './c/Code.svelte'
+			}
+		);
+		assert.deepEqual([...result.imports.keys()], ['Code_2']);
+	});
+
+	test('shares the name of one path', () => {
+		const result = convert(
+			`<Code>a</Code>\n\n${codeblock}`,
+			{ Code: { path: './a/Code.svelte' } },
+			{},
+			{ codeblock_component_import: './a/Code.svelte' }
+		);
+		assert.deepEqual([...result.imports.keys()], ['Code']);
+	});
+});
