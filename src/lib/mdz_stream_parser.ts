@@ -208,8 +208,7 @@ const finish_state = (state: MdzStreamParserState): void => {
 
 /**
  * Open a blockquote at `state.pos` (the validated prefix's first `>`).
- * `item_indent` is -1 for top-level quotes or the attach item's marker
- * indent for in-item quotes (block children of a list item).
+ * `item_indent` is the `indent` of the list level holding the quote, or -1 at the top level.
  */
 const open_blockquote = (state: MdzStreamParserState, item_indent: number): void => {
 	const id = alloc_id(state);

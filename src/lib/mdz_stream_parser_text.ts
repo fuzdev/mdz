@@ -86,7 +86,7 @@ export const consume_text_run = (state: MdzStreamParserState): void => {
 				break;
 			}
 		}
-		// backslash (or a non-starting path char) — ordinary text
+		// a backslash, or an `h`, `H`, or `.` that starts nothing — ordinary text
 		state.pos++;
 	}
 	if (mdz_debug_work.enabled) mdz_debug_work.total += state.pos - start;

@@ -92,7 +92,7 @@ export interface CodeblockState {
  * @nodocs
  */
 export interface MdzListLevel {
-	/** The column of the level's first marker. A later one can be deeper. */
+	/** The column of the level's first marker. A later one can be at another column. */
 	indent: number;
 	ordered: boolean;
 }
@@ -119,11 +119,12 @@ export interface MdzBlockquoteState {
 	/** Length of the text fed to `inner` so far. */
 	inner_len: number;
 	/**
-	 * Where each text node ends in `inner`'s document. Forwarded `append_text` opcodes need this to
-	 * carry an explicit `end`, since the default ignores the prefixes that were stripped.
+	 * Where text nodes end in `inner`'s document, by their `text`, `append_text`, and `trim_text`
+	 * opcodes. A `wrap` doesn't update it. An `append_text` with no `end` is forwarded with one
+	 * computed from this, since the default ignores the prefixes that were stripped.
 	 */
 	text_inner_ends: Map<MdzNodeId, number>;
-	/** The marker indent of the list item holding the quote, or `-1` at the top level. */
+	/** The `indent` of the list level holding the quote, or `-1` at the top level. */
 	item_indent: number;
 }
 
@@ -154,6 +155,7 @@ export interface OpenInlineCounts {
  */
 export interface PendingUrl {
 	url_text: string;
+	/** Global offset. */
 	start: number;
 	link_type: 'external' | 'internal';
 	confirmed: boolean;
@@ -169,9 +171,9 @@ export interface PendingUrl {
 }
 
 /**
- * A hold that some input can't end, as it can't decide the held line. Another `>` of an unbroken
- * marker run never does. Line whitespace doesn't either, unless `markers_only`: then only one space
- * after a `>` is allowed.
+ * A held line at the end of the buffer that some input leaves undecided: another `>` of an unbroken
+ * marker run, and line whitespace. With `markers_only`, the only whitespace that does is one space
+ * after a `>`.
  *
  * @nodocs
  */
@@ -203,6 +205,7 @@ export interface MdzStreamParserState {
 	before_prev_char: number;
 	active_text_id: MdzNodeId | null;
 	accumulated_text: string;
+	/** Global offset. */
 	accumulated_text_start: number;
 	/**
 	 * Global offset just past the accumulated text's source. The source is longer than the text
@@ -218,13 +221,14 @@ export interface MdzStreamParserState {
 	/** The open blockquote, or `null`. While it's set, all input goes through it. */
 	blockquote: MdzBlockquoteState | null;
 	/**
-	 * How many quotes and list levels are open here, those around this document included. Links and
-	 * tags use the rest of `MAX_NESTING_DEPTH` (see `open_link_tag_depth`).
+	 * How many quotes and list levels are around this document, plus the list levels open in it. The
+	 * open `blockquote` counts only in its `inner`. Links and tags use the rest of
+	 * `MAX_NESTING_DEPTH` (see `open_link_tag_depth`).
 	 */
 	block_depth: number;
 	/**
 	 * The open table, or `null`. While it's set, `process_table_line` takes each line as a body row
-	 * or closes the table. `item_indent` is the marker indent of the list item holding the table,
+	 * or closes the table. `item_indent` is the `indent` of the list level holding the table,
 	 * or `null` at the top level.
 	 */
 	table: { id: MdzNodeId; item_indent: number | null; cell_parser: MdzTableCellParser } | null;
@@ -280,18 +284,13 @@ export interface MdzStreamParserState {
 	 * `take_opcodes` has drained the queue. `null` once an open, close, or revert follows it.
 	 */
 	last_text_id: MdzNodeId | null;
-	/**
-	 * Set while the end of the buffer is held as the start of a line, for `extend_line_start_hold`
-	 * (see `hold_line_start`).
-	 */
+	/** The hold recorded by `hold_line_start`, for `extend_line_start_hold`. `null` for any other. */
 	line_start_hold: LineStartHold | null;
-	/** Whether the most recent text emission's content ended in `'\n'`. */
+	/** Whether the text of `last_text_id` ends in a newline that can still be trimmed. */
 	last_text_ended_with_newline: boolean;
 	/**
-	 * Whether the most recent text emission was a `text` opcode (not
-	 * `append_text`) with content exactly `'\n'` — trimming the trailing \n
-	 * would leave the text node empty, so `active_text_id` must be cleared
-	 * to keep subsequent content from merging into a deleted node.
+	 * When `true`, the newline of `last_text_ended_with_newline` is the node's whole text, so
+	 * trimming it empties the node.
 	 */
 	last_text_was_singleton_newline: boolean;
 }
@@ -330,8 +329,6 @@ export const create_state = (block_depth: number = 0): MdzStreamParserState => (
 	in_paragraph: false,
 	pending_url: null,
 	heading_text_parts: [],
-	// matches mdz_parse: leading blank lines before any block are skipped, not
-	// preserved as paragraph content
 	skip_blank_lines: true,
 	paragraph_stack_idx: -1,
 	last_text_id: null,
@@ -341,8 +338,8 @@ export const create_state = (block_depth: number = 0): MdzStreamParserState => (
 });
 
 /**
- * Records that the text from `pos` on is held as the start of a line. Call it only where the hold
- * would outlast everything that `LineStartHold` allows.
+ * Records that the text from `pos` on is held as the start of a line. Call it only where
+ * the line stays undecided through all the input that `LineStartHold` allows.
  *
  * @nodocs
  */
@@ -358,8 +355,8 @@ export const hold_line_start = (
 };
 
 /**
- * Like `hold_line_start`, for a line that begins with a marker such as `-` or `#`. Only the
- * whitespace after the marker can go on without deciding the line, so before that it does nothing.
+ * Like `hold_line_start`, for a line that begins with a marker such as `-` or `#`. Does nothing
+ * unless the buffer ends in line whitespace, since the marker itself has a bounded length.
  *
  * @nodocs
  */
@@ -436,8 +433,7 @@ export const push_stack_entry = (
 };
 
 /**
- * Adjusts `open_counts` for the types that it counts. The static keys are deliberate: a keyed
- * `counts[type]` is slower on emphasis-heavy input.
+ * Adjusts `open_counts` for the types that it counts. The static keys are deliberate, for speed.
  */
 const bump_open_count = (
 	state: MdzStreamParserState,
@@ -497,9 +493,9 @@ const seal_text_run = (state: MdzStreamParserState): void => {
  * `String#indexOf` over `state.buffer`, memoized in `memo`, with local positions. The twin of the
  * lexer's `#index_of`, for a buffer that grows.
  *
- * A held candidate searches for its closer again on every chunk. After a search that found nothing,
- * only the text appended since is scanned, starting `needle.length - 1` back to catch a needle
- * split between chunks.
+ * A held candidate searches for its closer again on every chunk. When the last search for the needle
+ * started no later than `from` and found nothing, only the text appended since is scanned, starting
+ * `needle.length - 1` back to catch a needle split between chunks.
  */
 const memo_index_of = (
 	state: MdzStreamParserState,
@@ -513,8 +509,6 @@ const memo_index_of = (
 		if (memo.result >= global_from) return memo.result - state.base_offset;
 		if (memo.result === -1) {
 			if (memo.searched_to >= global_end) return -1; // nothing appended since
-			// rescan only the appended tail, overlapping the old boundary so a
-			// straddling needle isn't missed
 			const rescan_from = Math.max(global_from, memo.searched_to - (needle.length - 1));
 			const local_from = rescan_from - state.base_offset;
 			const result = state.buffer.indexOf(needle, local_from);
@@ -596,8 +590,6 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 		// retroactive Link wrap of a text node — the resulting Link is non-whitespace
 		mark_paragraph_non_whitespace(state);
 	}
-	// track the most recent text run so `trim_trailing_newline` can target it
-	// after `take_opcodes()` has drained the queue
 	if (op.type === 'text') {
 		state.last_text_id = op.id;
 		state.last_text_ended_with_newline = op.content.endsWith('\n');
@@ -605,8 +597,7 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 	} else if (op.type === 'append_text') {
 		state.last_text_id = op.id;
 		state.last_text_ended_with_newline = op.content.endsWith('\n');
-		// append_text builds on a prior text node; the underlying node can't be
-		// singleton even if this appended chunk is just '\n'
+		// the node already had text, except maybe in a list item's fence, whose text is never trimmed
 		state.last_text_was_singleton_newline = false;
 	} else if (op.type === 'open' || op.type === 'close' || op.type === 'revert') {
 		seal_text_run(state);
@@ -616,16 +607,13 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 		if (op.type === 'text' || op.type === 'append_text') {
 			state.heading_text_parts[state.heading_text_parts.length - 1] += op.content;
 		} else if (op.type === 'open') {
-			// child container: push a new segment for its text content
 			state.heading_text_parts.push('');
 		} else if (op.type === 'close') {
-			// normal close: pop child's text and merge into parent
 			if (state.heading_text_parts.length > 1) {
 				const child_text = state.heading_text_parts.pop()!;
 				state.heading_text_parts[state.heading_text_parts.length - 1] += child_text;
 			}
 		} else if (op.type === 'revert') {
-			// revert: pop child's text, prepend replacement (document order), merge into parent
 			if (state.heading_text_parts.length > 1) {
 				const child_text = state.heading_text_parts.pop()!;
 				state.heading_text_parts[state.heading_text_parts.length - 1] +=
@@ -744,7 +732,7 @@ export const find_open = (state: MdzStreamParserState, type: keyof OpenInlineCou
 };
 
 /**
- * Revert every frame above `target_idx`, all of which must be inline.
+ * Revert every frame above `target_idx`, all of which must be inline. Call `flush_text` first.
  *
  * @nodocs
  */
@@ -782,15 +770,12 @@ export const revert_failed_close = (state: MdzStreamParserState, stack_idx: numb
 	bump_open_count(state, entry.node_type, -1);
 	if (entry.tag_name !== undefined) {
 		const counts = state.open_tag_counts!;
-		// drop zero-count keys so a long stream of many distinct tag names can't
-		// grow the map unboundedly — the `!counts.get(name)` bail in `try_close_tag`
-		// treats a missing key and a 0 count identically, so this is behavior-neutral
+		// as in `pop_stack_entry`
 		const remaining = counts.get(entry.tag_name)! - 1;
 		if (remaining === 0) counts.delete(entry.tag_name);
 		else counts.set(entry.tag_name, remaining);
 	}
-	// Element/Component frames count toward the link/tag nesting depth (Link
-	// frames are never reverted here today, but keep the counter honest)
+	// no caller passes a `Link`, but the count stays right if one does
 	if (entry.node_type === 'Link' || entry.tag_name !== undefined) state.open_link_tag_depth--;
 	state.opcodes.push({
 		type: 'revert',
@@ -824,7 +809,6 @@ export const trim_trailing_newline = (state: MdzStreamParserState): void => {
 		return;
 	}
 	if (state.last_text_id === null || !state.last_text_ended_with_newline) return;
-	// emit trim opcode; consumer adjusts content and removes empty nodes
 	emit(state, { type: 'trim_text', id: state.last_text_id, count: 1 });
 	// if this trim empties a singleton text node, clear active_text_id so
 	// subsequent content doesn't merge into a deleted node via append_text
@@ -850,9 +834,6 @@ export const close_paragraph = (state: MdzStreamParserState): void => {
 			trim_trailing_newline(state);
 			revert_above(state, i);
 			const entry = pop_stack_entry(state);
-			// drop whitespace-only paragraphs to match `mdz_parse`'s output;
-			// consumers (`mdz_opcodes_to_nodes`, `MdzStreamState`) honor `discard`
-			// by removing the node and its descendants from the tree
 			const discard = !entry.has_non_whitespace_content;
 			emit(
 				state,
@@ -868,7 +849,12 @@ export const close_paragraph = (state: MdzStreamParserState): void => {
 	}
 };
 
-/** @nodocs */
+/**
+ * Close the open heading with the id made from its text, and revert the spans still open in it.
+ * Call `flush_text` first.
+ *
+ * @nodocs
+ */
 export const close_heading = (state: MdzStreamParserState): void => {
 	// find the heading frame and revert the open inlines above it (before
 	// clearing in_heading, so revert replacement text is captured in
@@ -987,19 +973,15 @@ export const close_all_list_levels = (state: MdzStreamParserState): void => {
 	}
 };
 
-/** @nodocs */
+/**
+ * Close the paragraph before a blank line. `pos` stays on the newline, which the main loop drops
+ * with the blank lines (`skip_blank_lines`).
+ *
+ * @nodocs
+ */
 export const handle_paragraph_break = (state: MdzStreamParserState): void => {
 	flush_text(state);
-	// `close_paragraph` reverts everything above the paragraph frame itself.
-	// Its trailing-newline trim runs before those reverts, but the ordering is
-	// unobservable here: content at a paragraph break never ends in `\n` (the
-	// break's first newline is absorbed by `skip_blank_region`, and a lone held
-	// `\n` at buffer end never accumulates), so there's never a trim to emit.
 	close_paragraph(state);
-	// the break's newlines and blank lines are absorbed by `skip_blank_region`
-	// at the top of the process loop, which also carries the absorb across
-	// chunks — otherwise a blank run split mid-stream would leak a leading
-	// `\n` into the next paragraph's text
 	state.skip_blank_lines = true;
 	state.column = 0;
 	state.prev_char = NEWLINE;

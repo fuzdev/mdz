@@ -61,9 +61,13 @@ export const try_auto_url_forced = (state: MdzStreamParserState): TryResult => {
 	return scan_auto_link_forced(state, 'external');
 };
 
-/** @nodocs */
+/**
+ * Try to start an auto-linked path at a `.`. `'consumed'` means that a scan has started, with `pos`
+ * unchanged (`start_pending_url`), or when `forced` that the whole link was emitted.
+ *
+ * @nodocs
+ */
 export const try_auto_path_relative = (state: MdzStreamParserState, forced = false): TryResult => {
-	// must be at a path boundary (start, whitespace, or `(`)
 	if (!is_path_boundary(state.prev_char, state.before_prev_char)) return 'not_match';
 
 	// check for ./ or ../
@@ -118,10 +122,8 @@ export const start_pending_url = (
 		confirmed: true,
 		viable_https: false,
 		viable_http: false,
-		// a path opened by `(` ends at the `)` matching it
 		paren_depth: state.prev_char === LEFT_PAREN ? 0 : -1
 	};
-	// don't advance pos — URL chars start at current position, handled by process_url_content
 };
 
 /**
@@ -228,8 +230,6 @@ export const process_url_content = (state: MdzStreamParserState, forced: boolean
 		state.column += state.pos - start;
 	}
 
-	// a terminator in the buffer ends the URL (not consumed — the outer loop
-	// handles it); at EOF in forced mode the buffer end does
 	if (state.pos < state.buffer.length || forced) {
 		flush_text(state);
 		complete_pending_url(state);
@@ -302,7 +302,8 @@ const revert_spans_closed_inside = (
 
 /**
  * End the scan and wrap its text in a link, leaving out trailing punctuation. The text stays plain
- * when nothing is left after `./`, `../`, or the scheme. Call `flush_text` first.
+ * when the scheme is unfinished, or when nothing is left after the scheme, `./`, or `../`. Call
+ * `flush_text` first.
  *
  * @nodocs
  */
@@ -310,9 +311,7 @@ export const complete_pending_url = (state: MdzStreamParserState): void => {
 	const pu = state.pending_url!;
 	state.pending_url = null;
 
-	// unconfirmed speculative prefix (e.g. a trailing `ht` at EOF) can never
-	// become a URL — paths start confirmed, URLs confirm only on a full
-	// `https://`/`http://` match; text stays as plain text
+	// an unfinished scheme, such as `ht` at the end of the input
 	if (!pu.confirmed) return;
 
 	const reference = mdz_trim_url_punctuation(pu.url_text);

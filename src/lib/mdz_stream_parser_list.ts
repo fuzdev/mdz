@@ -261,8 +261,7 @@ const begin_item_run = (
 };
 
 /**
- * The level index of the deepest open item a line at `indent` can attach to —
- * the deepest level with marker indent strictly less than `indent` — or -1.
+ * The index of the deepest level whose `indent` is less than `indent`, or -1.
  * Levels above it get popped by the caller.
  */
 const list_continuation_target = (state: MdzStreamParserState, indent: number): number => {
@@ -323,7 +322,7 @@ export const try_list_start = (state: MdzStreamParserState, forced: boolean): Tr
  * - A deeper line that opens a fence, a quote, or a table adds that block to the item it's indented
  *   under.
  * - A line deeper than the deepest level's `indent` continues the inline run, if one is open.
- * - Any other line deeper than some marker starts a paragraph in that marker's item.
+ * - Any other line deeper than some level's `indent` starts a paragraph in that level's item.
  * - Anything else ends the list, and the main loop handles the line.
  *
  * At `MAX_NESTING_DEPTH` a line that would open a nested list or a quote starts a paragraph, with

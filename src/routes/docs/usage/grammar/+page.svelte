@@ -107,7 +107,7 @@
 			<tr>
 				<td>lazy continuation</td>
 				<td>yes — a dedented line continues the item</td>
-				<td>none — continuation must be indented past the marker</td>
+				<td>none — continuation must be indented past the list's first marker</td>
 			</tr>
 			<tr>
 				<td>list end</td>

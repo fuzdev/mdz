@@ -279,7 +279,7 @@ interface MdzListMarker {
 
 /** An open list level in `#tokenize_list`. */
 interface MdzListLevel {
-	/** The column of the level's first marker. A later one can be deeper. */
+	/** The column of the level's first marker. A later one can be at another column. */
 	indent: number;
 	ordered: boolean;
 }
@@ -655,7 +655,7 @@ export class MdzLexer {
 	 * Everything a quote can hold follows from that recursion, deeper quotes included. The
 	 * first line with no prefix ends the quote: there is no lazy continuation.
 	 *
-	 * @param item_indent - the marker indent of the list item that holds the quote, whose lines
+	 * @param item_indent - the `indent` of the list level that holds the quote, whose lines
 	 *   can have any deeper indent before their prefix. -1 for a top-level quote, whose
 	 *   prefixes are at column 0
 	 */
@@ -1019,8 +1019,8 @@ export class MdzLexer {
 				}
 			}
 
-			// any other line deeper than an open item's marker opens a new
-			// `Paragraph` block child of that item (the item's inline run is never
+			// any other line deeper than an open level's `indent` opens a new
+			// `Paragraph` block child of its item (the item's inline run is never
 			// current here)
 			if (indent > 0) {
 				const target_idx = this.#list_continuation_target(levels, indent);
@@ -1034,8 +1034,7 @@ export class MdzLexer {
 				}
 			}
 
-			// nothing list-shaped — the list ends; the main loop re-dispatches
-			// this line (paragraph, heading, HR, fence)
+			// the list ends, and the main loop handles this line
 			this.#index = line_start;
 			break;
 		}
@@ -2208,7 +2207,7 @@ export class MdzLexer {
 	/**
 	 * Whether the delimiter at `index` may close: not after whitespace, and not before a word
 	 * char, nor before a `_` when the delimiter is `_`. The end of the text doesn't block it. The
-	 * streaming parser's twin is `can_close_delimiter`.
+	 * streaming parser's twin is `check_close_boundary`.
 	 */
 	#can_close_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
 		if (is_delimiter_inner_blocker(this.#text.charCodeAt(index - 1))) return false;

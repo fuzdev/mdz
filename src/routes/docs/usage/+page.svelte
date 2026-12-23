@@ -524,8 +524,8 @@ const nodes = mdz_parse(content);`}
 						<td>lazy continuation</td>
 						<td>yes — dedented/unprefixed lines continue lists and quotes</td>
 						<td>
-							none — list continuation must be indented past the marker; every quote line carries
-							its prefix
+							none — list continuation must be indented past the list's first marker; every quote
+							line carries its prefix
 						</td>
 					</tr>
 					<tr>
