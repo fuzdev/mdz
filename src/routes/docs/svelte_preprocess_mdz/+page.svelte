@@ -123,7 +123,9 @@ export default defineConfig({
 				<Code inline content={`content={msg}`} />
 			</li>
 			<li>ternary chains: <Code inline content={`content={show ? '**a**' : '**b**'}`} /></li>
-			<li>nested ternaries: <Code inline content={`content={a ? 'x' : b ? 'y' : 'z'}`} /></li>
+			<li>
+				ternaries nested in the else: <Code inline content={`content={a ? 'x' : b ? 'y' : 'z'}`} />
+			</li>
 		</ul>
 	</TomeSection>
 

@@ -16,7 +16,7 @@ const format_reference = (ref: string): string => (mdz_is_url(ref) ? ref : `\`${
  */
 const INLINE_LINK_PATTERN = /`[^`]*(?:`|$)|\{@(?:link|see)\s([^{}]+)\}/g;
 
-/** Matches content whose first word has an inline link in it. */
+/** Matches content whose first word has an inline link in it, with no backtick before it. */
 const LEADING_INLINE_LINK_PATTERN = /^[^\s`]*\{@(?:link|see)\s[^{}]+\}/;
 
 /** Converts what an inline link holds after its tag name. */
@@ -51,14 +51,16 @@ const convert_inline_link = (content: string): string => {
  *
  * - `{@link url|text}` and `{@link url text}` become `[text](url)`
  * - `{@link url}` becomes the bare URL, which mdz links
- * - `{@link identifier}` becomes `` `identifier` ``, and `{@see …}` works like `{@link …}`
- * - a bare URL stays, along with any text after it
- * - `[text](url)` or a code span at the start stays, along with any text after it
+ * - `{@link identifier}` becomes the identifier in backticks, and `{@see …}` works like `{@link …}`
+ * - a bare URL, `[text](url)`, or a backtick at the start stays, along with any text after it
  * - anything else gets its first word wrapped in backticks, with the text after it kept
+ *
+ * With an identifier in place of the URL, `{@link identifier|text}` still becomes a link, with the
+ * identifier as its path, and `{@link identifier text}` becomes one code span.
  *
  * A `{@link …}` converts anywhere in the content except in a code span or after an unclosed
  * backtick, and only when it holds no other brace. When the first word has a link that converts,
- * no word gets wrapped.
+ * with no backtick before it, no word gets wrapped.
  */
 export const mdz_from_tsdoc = (content: string): string => {
 	const trimmed = content.trim();
@@ -70,8 +72,7 @@ export const mdz_from_tsdoc = (content: string): string => {
 
 	if (LEADING_INLINE_LINK_PATTERN.test(trimmed)) return converted;
 
-	// Pass through bare markdown links (`[text](url)` optionally followed by description)
-	// so authors can write `@see [text](url) for context` directly.
+	// a markdown link
 	if (converted.charCodeAt(0) === 91 /* [ */ && /^\[[^\]]+\]\([^)\s]+\)/.test(converted)) {
 		return converted;
 	}
@@ -83,7 +84,6 @@ export const mdz_from_tsdoc = (content: string): string => {
 		return converted;
 	}
 
-	// Split at the first space: first token is the reference, rest is description
 	const space_index = converted.indexOf(' ');
 	if (space_index === -1) {
 		return format_reference(converted);

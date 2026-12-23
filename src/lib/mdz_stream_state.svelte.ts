@@ -149,10 +149,6 @@ export class MdzStreamState {
 				}
 				// pop from stack
 				if (stack_idx !== -1) this.#stack.splice(stack_idx, 1);
-				// cleanup: closed nodes have no further opcode interactions.
-				// children are retained in the render tree via children arrays
-				// (discarded nodes' subtrees also need full cleanup, which the
-				// traversal in `#cleanup_node` already handles).
 				this.#cleanup_node(opcode.id);
 				break;
 			}
@@ -236,7 +232,6 @@ export class MdzStreamState {
 
 				const parent_children = this.#parent_children_at(stack_idx);
 
-				// find the node — last child of its parent, backward scan is defensive
 				let node_idx = -1;
 				for (let i = parent_children.length - 1; i >= 0; i--) {
 					if (parent_children[i] === node) {
@@ -276,8 +271,7 @@ export class MdzStreamState {
 						parent_children.push(child);
 					}
 				} else {
-					// defensive mid-array fallback — unreachable for parser-produced
-					// streams, where the reverted node is always the last child
+					// unreachable for parser output
 					const replacement_nodes: Array<MdzStreamNode> = replacement_text_node
 						? [replacement_text_node, ...node.children]
 						: [...node.children];

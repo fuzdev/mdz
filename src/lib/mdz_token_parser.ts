@@ -45,8 +45,8 @@ import {
 } from './mdz_lexer.ts';
 
 /**
- * Whether a token type ends the current inline context. A delimiter pair or a link still open
- * there is unclosed, so it never takes in a block.
+ * Whether a token type starts a block, or ends a paragraph or a list item. A delimiter pair or a
+ * link still open there is unclosed, so it never takes in a block.
  */
 const token_is_block_boundary = (type: MdzToken['type']): boolean =>
 	type === 'paragraph_break' ||
@@ -177,7 +177,6 @@ export class MdzTokenParser {
 			if (node) paragraph_children.push(node);
 		}
 
-		// Flush remaining content
 		const final_paragraph = this.#flush_paragraph(paragraph_children, true);
 		if (final_paragraph) nodes.push(final_paragraph);
 
@@ -188,8 +187,8 @@ export class MdzTokenParser {
 		const open = this.#tokens[this.#index]!;
 		this.#index++;
 		const children = this.#parse_block_stream(true);
-		// children-derived end, like List — no-empty-start means children exist,
-		// with the open's position as a defensive fallback
+		// children-derived end, like List, or the open's when there are none, as in a quote
+		// that holds only a form feed
 		const end = children.length > 0 ? children[children.length - 1]!.end : open.end;
 		return { type: 'Blockquote', children, start: open.start, end };
 	}
@@ -270,7 +269,6 @@ export class MdzTokenParser {
 
 		const children: Array<MdzNode> = [];
 
-		// Collect inline nodes until heading_end marker
 		while (this.#index < this.#tokens.length) {
 			const t = this.#tokens[this.#index]!;
 			if (t.type === 'heading_end') {
@@ -599,8 +597,6 @@ export class MdzTokenParser {
 		};
 	}
 
-	// -- Paragraph flushing --
-
 	#flush_paragraph(paragraph_children: Array<MdzNode>, trim_trailing = false): MdzNode | null {
 		if (paragraph_children.length === 0) return null;
 
@@ -642,7 +638,6 @@ export class MdzTokenParser {
 			return single_tag;
 		}
 
-		// Merge adjacent text nodes
 		const merged = mdz_merge_adjacent_text(paragraph_children.slice());
 		paragraph_children.length = 0;
 

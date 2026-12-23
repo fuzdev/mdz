@@ -272,14 +272,14 @@ interface MdzListMarker {
 	start: number;
 	/** Index just past the marker chars (`-` or `N.`), before the space. */
 	marker_end: number;
-	/** Index just past the marker space — the inline run's content. */
+	/** Index just past the marker space. Equals `marker_end` when `empty`. */
 	content_start: number;
 	empty: boolean;
 }
 
 /** An open list level in `#tokenize_list`. */
 interface MdzListLevel {
-	/** The column of the level's markers. */
+	/** The column of the level's first marker. A later one can be deeper. */
 	indent: number;
 	ordered: boolean;
 }
@@ -289,17 +289,17 @@ interface MdzListLevel {
 //
 
 /**
- * Tokenizes mdz text into a flat `MdzToken[]` for `MdzTokenParser`.
- *
- * The lexer decides where blocks begin and which delimiters pair, and the token parser assembles
- * the tree. The search for a closing delimiter or tag is bounded by `#max_search_index`, which
- * every enclosing construct but a link narrows and then restores. A link, and a tag's opening part,
- * can run past an enclosing span's closer, but not past `#block_end`.
+ * Tokenizes mdz text into a flat `MdzToken[]` for `MdzTokenParser`, deciding where blocks begin
+ * and which delimiters pair.
  */
 export class MdzLexer {
 	#text: string;
 	#index: number = 0;
 	#tokens: Array<MdzToken> = [];
+	/**
+	 * Bounds the search for a closing delimiter or tag. A link, and a tag's opening part, can run
+	 * past an enclosing span's closer, but not past `#block_end`.
+	 */
 	#max_search_index: number = Number.MAX_SAFE_INTEGER;
 	/**
 	 * Where the inline content of the enclosing heading, list item run, or table cell ends. Not
@@ -401,7 +401,6 @@ export class MdzLexer {
 		this.#skip_blank_lines();
 
 		while (this.#index < this.#text.length) {
-			// Check for block elements at column 0
 			if (this.#is_at_column_0()) {
 				if (this.#tokenize_heading()) continue;
 				if (this.#tokenize_hr()) continue;
@@ -419,7 +418,6 @@ export class MdzLexer {
 				continue;
 			}
 
-			// Inline tokenization
 			this.#tokenize_inline();
 		}
 
@@ -427,8 +425,8 @@ export class MdzLexer {
 	}
 
 	/**
-	 * Tokenizes the inline content of the table cell `[cell_start, cell_end)`, without the
-	 * cell's own tokens. Each call returns a new array.
+	 * Tokenizes the inline content of the trimmed table cell `[cell_start, cell_end)`, without
+	 * the cell's own tokens. Each call returns a new array.
 	 *
 	 * @nodocs
 	 */
@@ -565,7 +563,6 @@ export class MdzLexer {
 		// Emit heading_end marker so the token parser knows where heading content stops
 		this.#tokens.push({ type: 'heading_end', start: this.#index, end: this.#index });
 
-		// Skip newlines after heading
 		this.#skip_blank_lines();
 
 		return true;
@@ -598,7 +595,6 @@ export class MdzLexer {
 
 		this.#tokens.push({ type: 'hr', start, end: this.#index });
 
-		// Skip newlines after HR
 		this.#skip_blank_lines();
 
 		return true;
@@ -612,7 +608,6 @@ export class MdzLexer {
 		this.#tokens.push(fence.token);
 		this.#index = fence.end;
 
-		// Skip newlines after codeblock
 		this.#skip_blank_lines();
 
 		return true;
@@ -684,9 +679,6 @@ export class MdzLexer {
 			inner_len += content.length;
 			last_line_end = nl;
 			if (nl >= this.#text.length) break;
-			// the next line continues the quote iff it carries a valid prefix at
-			// the required position: column 0 exactly for top-level quotes, any
-			// indent deeper than the item's marker for in-item quotes
 			const line_start = nl + 1;
 			let next_first = line_start;
 			if (item_indent >= 0) {
@@ -767,7 +759,6 @@ export class MdzLexer {
 		return true;
 	}
 
-	/** Emits a table row's tokens, its cells included. */
 	#emit_table_row(
 		cells: Array<{ start: number; end: number }>,
 		header: boolean,
@@ -781,17 +772,12 @@ export class MdzLexer {
 		this.#tokens.push({ type: 'table_row_close', start: row_end, end: row_end });
 	}
 
-	/** Emits a table cell's tokens, its inline content included. */
 	#emit_table_cell(cell_start: number, cell_end: number): void {
 		this.#tokens.push({ type: 'table_cell_open', start: cell_start, end: cell_start });
 		this.#tokenize_cell_inline(cell_start, cell_end);
 		this.#tokens.push({ type: 'table_cell_close', start: cell_end, end: cell_end });
 	}
 
-	/**
-	 * Tokenizes the inline content of the trimmed cell `[cell_start, cell_end)`, without the
-	 * cell's own tokens.
-	 */
 	#tokenize_cell_inline(cell_start: number, cell_end: number): void {
 		const saved_max = this.#max_search_index;
 		const saved_block_end = this.#block_end;
@@ -938,8 +924,8 @@ export class MdzLexer {
 			if (marker !== null && !marker.empty && !(nests && this.#depth >= MAX_NESTING_DEPTH)) {
 				if (nests) {
 					// indenting past the deepest level nests (any ordered number here:
-					// the `2024.`-guard lives in the run scanner, and reaching this
-					// line means a blank or block boundary intervened)
+					// the `2024.`-guard lives in the run scanner, and no run is
+					// current here)
 					this.#list_open(levels, indent, marker);
 				} else {
 					// a dedent snaps to the nearest surviving level
@@ -1035,7 +1021,7 @@ export class MdzLexer {
 
 			// any other line deeper than an open item's marker opens a new
 			// `Paragraph` block child of that item (the item's inline run is never
-			// current here — a blank, block child, or dedent intervened)
+			// current here)
 			if (indent > 0) {
 				const target_idx = this.#list_continuation_target(levels, indent);
 				if (target_idx !== -1) {
@@ -1124,10 +1110,7 @@ export class MdzLexer {
 		return i >= this.#text.length || this.#text.charCodeAt(i) === NEWLINE;
 	}
 
-	/**
-	 * Whether a paragraph is open, judging by the last token, for the rule that only a `1.`
-	 * marker interrupts one with an ordered list.
-	 */
+	/** Whether a paragraph is open, judging by the last token. */
 	#in_paragraph(): boolean {
 		if (this.#tokens.length === 0) return false;
 		const type = this.#tokens[this.#tokens.length - 1]!.type;
@@ -1254,8 +1237,7 @@ export class MdzLexer {
 
 	/**
 	 * Matches a fenced code block from its opening line at `first`. Returns `null` only when
-	 * that line isn't a complete opening fence (see `#is_fence_opener`), which always opens a
-	 * block.
+	 * that line isn't a complete opening fence (see `#is_fence_opener`).
 	 *
 	 * Every line after it is content until the closing fence, even one that dedents out of a
 	 * list item. The closing fence has at least as many backticks and at most the opener's
@@ -1299,8 +1281,7 @@ export class MdzLexer {
 				j++;
 			}
 			const line_indent = j - line_start;
-			// closer probe: indent <= the opener's, a run of >= the opener's
-			// backticks, then only whitespace to end of line
+			// closer probe
 			if (
 				line_indent <= fence_indent &&
 				j < this.#text.length &&
@@ -1331,7 +1312,7 @@ export class MdzLexer {
 					}
 				}
 			}
-			// content line — strip the structural indent, never non-whitespace
+			// content line
 			const nl = this.#text.indexOf('\n', line_start);
 			if (fence_indent > 0) {
 				const line_end = nl === -1 ? this.#text.length : nl;
@@ -1342,8 +1323,7 @@ export class MdzLexer {
 			if (nl === -1) break;
 			i = nl + 1;
 		}
-		// unclosed — raw mode is absolute, so the fence consumes to EOF; one
-		// trailing newline trims, matching closed fences' content shape
+		// unclosed: trim one trailing newline, matching a closed fence's content
 		let content = fence_indent === 0 ? this.#text.slice(content_start) : content_lines.join('\n');
 		if (content.endsWith('\n')) content = content.slice(0, -1);
 		return {
@@ -1564,7 +1544,6 @@ export class MdzLexer {
 			return;
 		}
 
-		// Emit open token
 		this.#index++;
 		const open_token_index = this.#tokens.length;
 		this.#tokens.push({ type: 'italic_open', start, end: this.#index });
@@ -1613,17 +1592,13 @@ export class MdzLexer {
 
 	#tokenize_markdown_link(): void {
 		const start = this.#index;
-		// a link open at this offset already failed with this `#block_end`, or was suppressed by
-		// the nesting cap — emit `[` as text instead of re-descending into the same
-		// failing children (exponential on nested `[`); the short-circuit
-		// reproduces the revert's exact net effect (`[` text, cursor at start + 1)
+		// failed or depth-capped before: same net effect as a revert
 		if (this.#failed_link_starts.get(start) === this.#block_end || this.#depth_capped.has(start)) {
 			this.#index = start + 1;
 			this.#emit_text('[', start);
 			return;
 		}
-		// nesting-depth cap: too deep to open — render literal and record the
-		// suppression so a shallower re-lex short-circuits here too
+		// past the nesting cap
 		if (this.#depth >= MAX_NESTING_DEPTH) {
 			this.#depth_capped.add(start);
 			this.#index = start + 1;
@@ -1632,7 +1607,6 @@ export class MdzLexer {
 		}
 		this.#index++; // consume [ (dispatch guarantees it)
 
-		// Emit link_text_open
 		this.#tokens.push({ type: 'link_text_open', start, end: this.#index });
 
 		// Tokenize children until ] — only `]` delimits link text; a bare `)`
@@ -1737,13 +1711,8 @@ export class MdzLexer {
 
 	#tokenize_tag(): void {
 		const start = this.#index;
-		// short-circuit a re-attempt of a tag open that already failed at this
-		// offset+bound — re-descending into the same failing children is
-		// exponential on nested same-name tags. Keyed by
-		// `#max_search_index` (captured as `bound`) because the closer search is
-		// bound-sensitive, so a wider-bound re-lex can legitimately succeed. The
-		// key string is built only once some tag has failed. The short-circuit
-		// reproduces a revert's exact net effect (`<` text, cursor at start + 1).
+		// failed or depth-capped before: same net effect as a revert. The key string is
+		// built only once some tag has failed
 		const bound = this.#max_search_index;
 		if (
 			this.#depth_capped.has(start) ||
@@ -1753,9 +1722,7 @@ export class MdzLexer {
 			this.#emit_text('<', start);
 			return;
 		}
-		// nesting-depth cap: too deep to open a tag — render literal and record
-		// the suppression (position-keyed) so a shallower re-lex short-circuits
-		// here too, keeping the revert re-scan linear
+		// past the nesting cap
 		if (this.#depth >= MAX_NESTING_DEPTH) {
 			this.#depth_capped.add(start);
 			this.#index = start + 1;
@@ -1895,8 +1862,7 @@ export class MdzLexer {
 		// only coincide with a closing-tag occurrence when an enclosing
 		// same-name tag set it (the nesting handoff — this tag consumes the
 		// closer and the enclosing tag re-verifies its own next iteration);
-		// every other bound (heading EOL, list run end, delimiter close
-		// position) points at a character that can't begin a closing tag.
+		// every other bound points at something else.
 		const closing_tag = `</${tag_name}>`;
 		const search_limit = Math.min(this.#max_search_index, this.#text.length);
 		const closing_tag_pos = this.#index_of(closing_tag, this.#index);
@@ -1909,7 +1875,6 @@ export class MdzLexer {
 			return;
 		}
 
-		// Emit tag_open
 		const open_token_index = this.#tokens.length;
 		this.#tokens.push({
 			type: 'tag_open',
@@ -1947,7 +1912,9 @@ export class MdzLexer {
 				next_close > Math.min(saved_max, this.#text.length) ||
 				this.#has_paragraph_break_between(this.#index, next_close)
 			) {
-				break; // a nested same-name tag consumed the verified closer
+				// the verified closer was consumed inside, such as by a nested same-name
+				// tag or a link's text
+				break;
 			}
 			this.#max_search_index = next_close;
 			this.#tokenize_inline();
@@ -1990,8 +1957,6 @@ export class MdzLexer {
 		let parts: Array<string> | null = null;
 		let part_start = start;
 
-		// in a table cell the trimmed cell end is a hard stop (no newline to
-		// halt on mid-line) — hoisted to the loop bound
 		const scan_end = this.#in_table_cell
 			? Math.min(this.#max_search_index, this.#text.length)
 			: this.#text.length;
@@ -2181,8 +2146,8 @@ export class MdzLexer {
 	}
 
 	/**
-	 * The position of the next paragraph break at or after `from`, or -1: a newline whose next
-	 * line is blank and ends in one. Memoized like `#index_of`.
+	 * The position of the next paragraph break at or after `from` (see
+	 * `#is_at_paragraph_break`), or -1. Memoized like `#index_of`.
 	 */
 	#next_paragraph_break(from: number): number {
 		const memo = this.#break_memo;
@@ -2228,9 +2193,9 @@ export class MdzLexer {
 	}
 
 	/**
-	 * Whether the delimiter at `index` may open: not after a word char, or `_` for `_`, and not
-	 * before whitespace or the end of the text. Other delimiters don't block it, so `_~~x~~_`
-	 * nests. The streaming parser's twin is `can_open_delimiter`.
+	 * Whether the delimiter at `index` may open: not after a word char, nor after a `_` when the
+	 * delimiter is `_`, and not before whitespace or the end of the text. Other delimiters don't
+	 * block it, so `_~~x~~_` nests. The streaming parser's twin is `can_open_delimiter`.
 	 */
 	#can_open_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
 		if (index > 0 && is_delimiter_outer_blocker(this.#text.charCodeAt(index - 1), delimiter)) {
@@ -2242,8 +2207,8 @@ export class MdzLexer {
 
 	/**
 	 * Whether the delimiter at `index` may close: not after whitespace, and not before a word
-	 * char, or `_` for `_`. The end of the text doesn't block it. The streaming parser's twin is
-	 * `can_close_delimiter`.
+	 * char, nor before a `_` when the delimiter is `_`. The end of the text doesn't block it. The
+	 * streaming parser's twin is `can_close_delimiter`.
 	 */
 	#can_close_delimiter(index: number, delimiter: '**' | '~~' | '_'): boolean {
 		if (is_delimiter_inner_blocker(this.#text.charCodeAt(index - 1))) return false;

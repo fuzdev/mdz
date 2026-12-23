@@ -41,7 +41,6 @@ export type MdzNodeTypeContainer =
 	| 'TableRow'
 	| 'TableCell';
 
-/** Node types for self-contained leaf elements. */
 export type MdzNodeTypeVoid = 'Hr';
 
 /** Node types for leaf text. `Code` can also open as a container (see `MdzNodeTypeContainer`). */
@@ -158,8 +157,9 @@ export interface MdzOpcodeRevert {
 }
 
 /**
- * Wrap an existing text node in a `Link`. An auto-linked URL or path streams as plain text, and
- * this follows once its end is found.
+ * Wrap an existing text node in a `Link`. An auto-linked URL or path usually streams as plain text,
+ * and this follows once its end is found. One in text that the parser held back, such as a table
+ * row, can come as an `open` and `close` of a `Link` instead.
  *
  * When `trim_end` is set, that many characters move from the end of the text to a new text node
  * after the link, with the id `trim_id`. Later opcodes can append to that node.
@@ -181,10 +181,8 @@ export interface MdzOpcodeWrap {
 	trim_id?: MdzNodeId;
 }
 
-/** All node types that can appear in the mdz tree. */
 export type MdzNodeType = MdzNodeTypeContainer | MdzNodeTypeVoid | MdzNodeTypeText;
 
-/** Discriminated union of all mdz opcodes. */
 export type MdzOpcode =
 	| MdzOpcodeOpen
 	| MdzOpcodeClose

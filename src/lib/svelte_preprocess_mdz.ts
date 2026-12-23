@@ -3,19 +3,19 @@
  * isn't parsed at runtime.
  *
  * An `Mdz` is replaced with an `MdzPrecompiled` when its `content` resolves to a string at build
- * time, through top-level `const`s included. A ternary of up to ten results, all resolving,
- * compiles to `{#if}` blocks. Any other usage is left as it is, for the runtime, and so is one with
- * a spread attribute, a dynamic `base` or `inline`, `source_offsets` set to anything but a literal
- * `false`, a tag that the options don't register, or markup whose imports need a name that the file
- * uses for something else.
+ * time, such as through a top-level `const`. A ternary of up to ten results, all resolving,
+ * compiles to `{#if}` blocks. A result can itself be a ternary only in the else position. Any other
+ * usage is left as it is, for the runtime, and so is one with a spread attribute, a dynamic `base`
+ * or `inline`, `source_offsets` set to anything but a literal `false`, a tag that the options don't
+ * register, or markup whose imports need a name that the file uses for something else.
  *
  * These can differ from the runtime:
  *
  * - An enclosing `MdzRoot` isn't seen, so mirror its components, elements, and code renderers in
  *   the options. A relative link resolves only against a static `base` on the `Mdz` itself.
  * - Names are matched without regard to scope. A template variable that shadows a `const`, like an
- *   `{#each}` item, compiles to the `const`'s value. One that shadows an import the file already
- *   has is what the compiled markup uses.
+ *   `{#each}` item, compiles to the `const`'s value. When the compiled markup needs an import that
+ *   the file already has, a template variable of that name takes its place.
  * - A registered component that throws isn't contained (see `mdz_to_svelte.ts`).
  *
  * @module
@@ -73,15 +73,16 @@ export interface SveltePreprocessMdzOptions {
 	elements?: Record<string, boolean>;
 
 	/**
-	 * The import sources that provide the `Mdz` component, matched exactly. A component
-	 * imported from anywhere else is never compiled.
+	 * The import sources that provide the `Mdz` component, matched exactly.
 	 *
 	 * @default ['@fuzdev/mdz/Mdz.svelte']
 	 */
 	mdz_component_imports?: Array<string>;
 
 	/**
-	 * Import path for the precompiled wrapper component.
+	 * Import path of the component that wraps the compiled markup. It receives the markup as
+	 * `children`, and the attributes of the `Mdz` other than `content`, `base`, and
+	 * `source_offsets`.
 	 *
 	 * @default '@fuzdev/mdz/MdzPrecompiled.svelte'
 	 */
@@ -103,7 +104,8 @@ export interface SveltePreprocessMdzOptions {
 
 	/**
 	 * What to do when an `Mdz`'s content fails to compile: `throw` fails the build, and `log`
-	 * leaves that `Mdz` for the runtime. A Svelte syntax error in the file always throws.
+	 * leaves that `Mdz` for the runtime. An `Mdz` left for the runtime for any other reason, such
+	 * as an unregistered tag, isn't reported. A Svelte syntax error in the file always throws.
 	 *
 	 * @default 'throw' when the `CI` environment variable is `'true'`, 'log' otherwise
 	 */
@@ -182,7 +184,6 @@ export const svelte_preprocess_mdz = (
 				return { code: content };
 			}
 
-			// Apply transformations
 			for (const t of transformations) {
 				s.overwrite(t.start, t.end, t.replacement);
 			}
@@ -385,7 +386,6 @@ const find_mdz_usages = (
 
 			if (!mdz_names.has(node.name)) return;
 
-			// Track total usages per name
 			total_usages.set(node.name, (total_usages.get(node.name) ?? 0) + 1);
 
 			// Skip if spread attributes present — can't determine content statically
@@ -524,7 +524,6 @@ const remove_dead_const_bindings = (
 	}
 	if (all_consumed.size === 0) return;
 
-	// Only remove from instance script (module script variables could be exported)
 	const instance = ast.instance;
 	if (!instance) return;
 
@@ -626,7 +625,6 @@ const find_removable_mdz_imports = (
 		const total = total_usages.get(name) ?? 0;
 		const transformed = transformed_usages.get(name) ?? 0;
 
-		// Only remove if ALL template usages were transformed
 		if (total === 0 || transformed < total) continue;
 
 		// The options can register `Mdz` itself as a component
@@ -671,10 +669,6 @@ const find_removable_mdz_imports = (
 /**
  * Adds the imports that the transformations need and neither script has, and removes the unused
  * `Mdz` ones.
- *
- * An insertion inside a removed range conflicts in `MagicString`. So one removed `Mdz` import
- * is overwritten with a new import, and new imports next to a trimmed one are
- * written as part of that edit.
  */
 const manage_imports = (
 	s: MagicString,
@@ -684,7 +678,6 @@ const manage_imports = (
 	compiled_component_import: string,
 	source: string
 ): void => {
-	// Collect all required imports across transformations
 	const required: Map<string, PreprocessImportInfo> = new Map();
 	for (const t of transformations) {
 		for (const [name, info] of t.required_imports) {

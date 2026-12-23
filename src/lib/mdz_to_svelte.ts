@@ -2,9 +2,8 @@
  * Renders `MdzNode` trees to Svelte markup at build time, for `svelte_preprocess_mdz`.
  *
  * The markup renders what `MdzNodeView.svelte` does for the same configuration, and a change to
- * one belongs in the other. They differ in what only the runtime can do: it contains a
- * registered component that throws in an error boundary, and it shows a placeholder for an
- * unregistered tag.
+ * one belongs in the other. Only the runtime puts each registered component in an error boundary,
+ * shows a placeholder for an unregistered tag, and can add source offsets to its output.
  *
  * @module
  */
@@ -50,8 +49,9 @@ export interface MdzToSvelteResult {
 	imports: Map<string, { path: string; kind: 'default' | 'named' }>;
 
 	/**
-	 * Whether the nodes hold a tag that isn't in `components` or `elements`. Such a tag is
-	 * dropped with its children, so don't use `markup` when this is `true`.
+	 * Whether `markup` is missing a tag, with its children, that the runtime would show a
+	 * placeholder for, because `components` or `elements` doesn't allow it. Don't use `markup`
+	 * when this is `true`.
 	 */
 	has_unconfigured_tags: boolean;
 }
@@ -285,7 +285,7 @@ export const mdz_to_svelte = (
 					return '';
 				}
 				// filter via the SAME helper the node views use, so precompiled and
-				// runtime output stay identical (its DEV-warn fires at build time too)
+				// runtime output stay identical
 				const attrs_str = format_attributes(
 					Object.entries(
 						mdz_filter_element_attributes(node.name, node.attributes, ALLOWED_ELEMENT_ATTRIBUTES)
