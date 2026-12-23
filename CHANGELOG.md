@@ -1,5 +1,21 @@
 # @fuzdev/mdz
 
+## 0.15.0
+
+### Minor Changes
+
+- Update dependencies (BREAKING CHANGES) ([4cadca5](https://github.com/fuzdev/mdz/commit/4cadca5))
+  
+  Breaking dependency changes:
+  - @fuzdev/fuz_util: 0.87.0 → 0.89.0 (minor)
+- break: nesting is capped at 32 levels, counting blockquotes, list levels, links, and tags together, so deep quotes and lists no longer crash the parser, or an ordinary page that renders them; past the cap a `>`, list marker, `[`, or `<tag>` is shown as text in `mdz_parse`, `MdzStreamParser`, and `svelte_preprocess_mdz` alike, and in a list item a line with such a `>` or marker becomes a paragraph; when streamed, unclosed tags such as `Vec<T>` count too, so 32 of them in a paragraph leave a later link or tag as text; links and tags alone were capped at 100, and the `MAX_INLINE_NESTING_DEPTH` export is now `MAX_NESTING_DEPTH` ([ad60eec](https://github.com/fuzdev/mdz/commit/ad60eec))
+
+### Patch Changes
+
+- perf: `MdzStreamParser` no longer rescans a run of `>` or whitespace at the start of a line on every chunk, which took quadratic time for a long run that arrived in small chunks ([ad60eec](https://github.com/fuzdev/mdz/commit/ad60eec))
+- fix: `mdz_parse` opens an ordered list that starts at any number right after a table, as `MdzStreamParser` does, instead of leaving a line like `2. a` there as text ([fc2f3ba](https://github.com/fuzdev/mdz/commit/fc2f3ba))
+- fix: the tag text `MdzNodeView` and `MdzStreamNodeView` show for an unregistered tag takes `negative_60` instead of `color_c_50`, which was under AA contrast in light themes and pinned the error color to red where a theme moves the negative intent off it ([f78e88a](https://github.com/fuzdev/mdz/commit/f78e88a))
+
 ## 0.14.0
 
 ### Minor Changes
