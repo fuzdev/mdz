@@ -14,9 +14,7 @@ These kinds of divergence are known, and the list may not be whole:
 - **EOF-flat links and tags.** `finish()` doesn't open a tag or a `[text](url)` link, or complete one that is open, so one held into EOF parses flat. A last line that starts with a pipe is held as a possible table header, so `| [x](/u) |` ends as text. Auto-links still form.
 - **Block interrupts across optimistic inlines.** A column-0 block line (heading, HR, fence, list marker, quote prefix, table) interrupts the paragraph even when an optimistic inline spans it — the one-shot parse, knowing the closer exists, swallows the line as inline text instead; streaming can't know, and interrupting matches the one-shot parse whenever no closer ever arrives.
 - **Overlapping spans.** When emphasis, a link, and a tag overlap without nesting, the parsers can keep different ones, as in `**[a** b](/u)`.
-- **Link text past its block.** In `# [a\nb](/u)` the newline ends the heading and the link fails, while the one-shot parse makes the link.
 - **Nested kinds.** `[[1]](/u)` is a link when streamed and literal in the one-shot parse. In `<b>_x <b>y</b> z_</b>` the emphasis forms only when streamed.
 - **The nesting cap.** Unclosed tags and `[` count toward the budget of 32 levels when streamed, so once they use it up, a later link or tag in the paragraph stays text only when streamed.
-- **Blank inline code.** A paragraph of only blank inline code is dropped when it arrives whole.
 
 Chunked-equals-one-shot is asserted across chunk sizes in `src/test/mdz_parser_parity.test.ts`, including failed-closer and delimiter-run inputs.

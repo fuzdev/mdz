@@ -818,6 +818,143 @@ describe('mdz parser parity', () => {
 		}
 	});
 
+	describe('links and tags stay in their block', () => {
+		// a heading line, a list item's run, and a table cell each end the inline
+		// content in them, so no link or tag reaches past one
+		const projected = (input: string): Array<unknown> => mdz_parse(input).map(project_mdz_node);
+		const text = (content: string) => ({ type: 'Text', content });
+		const item = (content: string) => ({ type: 'ListItem', children: [text(content)] });
+		const row = (header: boolean, ...cells: Array<string>) => ({
+			type: 'TableRow',
+			children: cells.map((content) => ({ type: 'TableCell', children: [text(content)] })),
+			header
+		});
+		const cases: Array<[label: string, input: string, expected: Array<unknown>]> = [
+			[
+				'a link and the next list item',
+				'- [a\n- b](/u) c',
+				[{ type: 'List', children: [item('[a'), item('b](/u) c')], ordered: false }]
+			],
+			[
+				'a link and the text right after it in the next list item',
+				'- a [b\n- c](/u)def',
+				[{ type: 'List', children: [item('a [b'), item('c](/u)def')], ordered: false }]
+			],
+			[
+				'a link and the line after a heading',
+				'# [a\nb](/u)',
+				[
+					{ type: 'Heading', children: [text('[a')], level: 1 },
+					{ type: 'Paragraph', children: [text('b](/u)')] }
+				]
+			],
+			[
+				'a link and the next table cell',
+				'| [a | b](/u) |\n| - | - |\n',
+				[{ type: 'Table', children: [row(true, '[a', 'b](/u)')], align: [null, null] }]
+			],
+			[
+				'an attribute value and the next table cell',
+				'| <c y="p | q" /> r |\n| - | - |\n',
+				[{ type: 'Table', children: [row(true, '<c y="p', 'q" /> r')], align: [null, null] }]
+			],
+			[
+				'a link whose `[` failed first from the paragraph above',
+				'[x\n# [<b>](/u)\n</b>',
+				[
+					{ type: 'Paragraph', children: [text('[x')] },
+					{
+						type: 'Heading',
+						children: [
+							{ type: 'Link', children: [text('<b>')], reference: '/u', link_type: 'internal' }
+						],
+						level: 1
+					},
+					{ type: 'Paragraph', children: [text('</b>')] }
+				]
+			]
+		];
+		for (const [label, input, expected] of cases) {
+			test(label, () => {
+				assert.deepEqual(projected(input), expected);
+			});
+			test(`${label}, streamed`, () => {
+				for (const chunk_size of [1, 2, 3, input.length]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), mdz_parse(input));
+				}
+			});
+		}
+	});
+
+	describe('links and tags after a block', () => {
+		for (const block of ['# h', '- a', '| a |\n| - |']) {
+			test(`form after ${JSON.stringify(block)}`, () => {
+				const input = `${block}\n\n[b](/u) <c d="e" /> f\n`;
+				const paragraph = mdz_parse(input).at(-1)!;
+				assert(paragraph.type === 'Paragraph');
+				assert.deepEqual(
+					paragraph.children.map((n) => n.type),
+					['Link', 'Text', 'Element', 'Text']
+				);
+				assert.deepEqual(stream_parse_chunked(input, input.length), mdz_parse(input));
+			});
+		}
+	});
+
+	describe('blank inline code', () => {
+		// blank code is content, so a paragraph of nothing else is kept
+		for (const input of ['` `', 'a\n\n` `\n\nb', '- a\n\n  ` `', '> `  `']) {
+			test(`matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				assert.include(JSON.stringify(mdz_parse(input)), '"type":"Code"');
+				for (const chunk_size of [1, 2, 3, input.length]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), mdz_parse(input));
+				}
+			});
+		}
+	});
+
+	describe('unclosed fence in a list item', () => {
+		// one trailing newline trims, whether or not the last line has an indent
+		for (const [input, content] of [
+			['- a\n  ```\n  x\n', 'x'],
+			['- a\n  ```\n  x\n  ', 'x'],
+			['- a\n  ```\n  x\n ', 'x'],
+			['- a\n  ```\n  x\n\n  ', 'x\n'],
+			['- a\n  ```\n  x\n    ', 'x\n  '], // deeper than the fence, so content
+			['- a\n  ```\n  ', '']
+		] as const) {
+			test(`matches mdz_parse for ${JSON.stringify(input)}`, () => {
+				assert.include(JSON.stringify(mdz_parse(input)), `"content":${JSON.stringify(content)}`);
+				for (const chunk_size of [1, 2, 3, input.length]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), mdz_parse(input));
+				}
+			});
+		}
+	});
+
+	describe('attribute offsets', () => {
+		const attribute_sources = (nodes: Array<MdzNode>, source: string): Array<string> =>
+			nodes.flatMap((n) => [
+				...('attributes' in n ? n.attributes.map((a) => source.slice(a.start, a.end)) : []),
+				...('children' in n ? attribute_sources(n.children, source) : [])
+			]);
+		for (const input of [
+			'a <b x="1" y>c</b>',
+			'pre\n\n> a\n> <b x="1" y>c</b>',
+			'> > <b x="1" y />',
+			'- a\n  > <b x="1" y />',
+			'pre\n\n| a |\n| - |\n| <b x="1" y>c</b> |\n',
+			'> | a |\n> | - |\n> | <b x="1" y /> |\n'
+		]) {
+			test(`index the source for ${JSON.stringify(input)}`, () => {
+				assert.deepEqual(attribute_sources(mdz_parse(input), input), ['x="1"', 'y']);
+				for (const chunk_size of [1, 2, 3, input.length]) {
+					assert.deepEqual(stream_parse_chunked(input, chunk_size), mdz_parse(input));
+				}
+			});
+		}
+	});
+
 	describe('tag boundary chunking', () => {
 		// a `<` (or a mid-tag `/`) at the end of the buffer holds instead of
 		// degrading to text: consuming it would eat a closing tag whose `</`

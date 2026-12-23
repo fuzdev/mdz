@@ -293,14 +293,19 @@ interface MdzListLevel {
  *
  * The lexer decides where blocks begin and which delimiters pair, and the token parser assembles
  * the tree. The search for a closing delimiter or tag is bounded by `#max_search_index`, which
- * every enclosing construct but a link narrows and then restores. The search for a link's `]` and
- * `)` isn't bounded.
+ * every enclosing construct but a link narrows and then restores. A link, and a tag's opening part,
+ * can run past an enclosing span's closer, but not past `#block_end`.
  */
 export class MdzLexer {
 	#text: string;
 	#index: number = 0;
 	#tokens: Array<MdzToken> = [];
 	#max_search_index: number = Number.MAX_SAFE_INTEGER;
+	/**
+	 * Where the inline content of the enclosing heading, list item run, or table cell ends. Not
+	 * narrowed in a top-level paragraph, whose end isn't known ahead.
+	 */
+	#block_end: number = Number.MAX_SAFE_INTEGER;
 	#search_memo: Map<string, { from: number; result: number }> = new Map();
 	#break_memo: { from: number; result: number } | null = null;
 	/**
@@ -316,14 +321,16 @@ export class MdzLexer {
 	 */
 	#in_table_cell: boolean = false;
 	/**
-	 * Start offsets of `[`s that failed to open a link. A failed link rewinds and lexes its
-	 * text again, so without this memo nested `[`s take exponential time.
+	 * Start offsets of `[`s that failed to open a link, each with the `#block_end` it failed
+	 * under. A failed link rewinds and lexes its text again, so without this memo nested `[`s
+	 * take exponential time.
 	 *
-	 * The offset is the whole key, though the outcome can depend on `#max_search_index`: a tag
-	 * in the link's text fails under a narrow bound and can hold the `]` under a wider one. The
-	 * first failure stands.
+	 * A `[` in a heading, list item, or table cell that failed from a paragraph above is tried
+	 * again there. Otherwise the first failure stands, though the outcome can also depend on
+	 * `#max_search_index`: a tag in the link's text fails under a narrow bound and can hold the
+	 * `]` under a wider one.
 	 */
-	#failed_link_starts: Set<number> = new Set();
+	#failed_link_starts: Map<number, number> = new Map();
 	/**
 	 * The tag analogue of `#failed_link_starts`, keyed `${start}:${bound}`. A tag's closer must
 	 * be within `#max_search_index`, so a tag that fails under a narrow bound can open under
@@ -521,7 +528,9 @@ export class MdzLexer {
 		if (eol === -1) eol = this.#text.length;
 
 		const saved_max = this.#max_search_index;
+		const saved_block_end = this.#block_end;
 		this.#max_search_index = eol;
+		this.#block_end = eol;
 
 		// Tokenize inline content until newline or EOF
 		// tokenize_text may consume a newline as part of block-element lookahead,
@@ -551,6 +560,7 @@ export class MdzLexer {
 		}
 
 		this.#max_search_index = saved_max;
+		this.#block_end = saved_block_end;
 
 		// Emit heading_end marker so the token parser knows where heading content stops
 		this.#tokens.push({ type: 'heading_end', start: this.#index, end: this.#index });
@@ -701,6 +711,12 @@ export class MdzLexer {
 			token.start = mdz_remap_segments(segments, inner_start);
 			token.end =
 				token.end === inner_start ? token.start : mdz_remap_segments_end(segments, token.end);
+			if (token.type === 'tag_open' || token.type === 'tag_self_close') {
+				for (const attribute of token.attributes) {
+					attribute.start = mdz_remap_segments(segments, attribute.start);
+					attribute.end = mdz_remap_segments_end(segments, attribute.end);
+				}
+			}
 			this.#tokens.push(token);
 		}
 		this.#tokens.push({ type: 'blockquote_close', start: last_line_end, end: last_line_end });
@@ -778,7 +794,9 @@ export class MdzLexer {
 	 */
 	#tokenize_cell_inline(cell_start: number, cell_end: number): void {
 		const saved_max = this.#max_search_index;
+		const saved_block_end = this.#block_end;
 		this.#max_search_index = cell_end;
+		this.#block_end = cell_end;
 		this.#in_table_cell = true;
 		this.#index = cell_start;
 		while (this.#index < cell_end) {
@@ -786,6 +804,7 @@ export class MdzLexer {
 		}
 		this.#in_table_cell = false;
 		this.#max_search_index = saved_max;
+		this.#block_end = saved_block_end;
 	}
 
 	/**
@@ -1171,8 +1190,8 @@ export class MdzLexer {
 
 	/**
 	 * Tokenizes one inline run of a list item: a marker line's content or a paragraph, with its
-	 * continuation lines. `#max_search_index` stops at the run's end, so a delimiter never
-	 * pairs across items. Leaves `#index` there, or past it when a link crosses the end.
+	 * continuation lines. `#max_search_index` and `#block_end` stop at the run's end, so nothing
+	 * pairs across items. Leaves `#index` there.
 	 */
 	#list_run(levels: Array<MdzListLevel>, content_start: number): void {
 		// extra whitespace after the marker space is content-leading slop, trimmed
@@ -1183,13 +1202,16 @@ export class MdzLexer {
 		this.#index = i;
 		const run_end = this.#list_run_end(i, levels[levels.length - 1]!.indent);
 		const saved_max = this.#max_search_index;
+		const saved_block_end = this.#block_end;
 		this.#max_search_index = run_end;
+		this.#block_end = run_end;
 		this.#list_run_strip = true;
 		while (this.#index < run_end) {
 			this.#tokenize_inline();
 		}
 		this.#list_run_strip = false;
 		this.#max_search_index = saved_max;
+		this.#block_end = saved_block_end;
 	}
 
 	/**
@@ -1591,11 +1613,11 @@ export class MdzLexer {
 
 	#tokenize_markdown_link(): void {
 		const start = this.#index;
-		// a link open at this offset already failed, or was suppressed by the
-		// nesting cap — emit `[` as text instead of re-descending into the same
+		// a link open at this offset already failed with this `#block_end`, or was suppressed by
+		// the nesting cap — emit `[` as text instead of re-descending into the same
 		// failing children (exponential on nested `[`); the short-circuit
 		// reproduces the revert's exact net effect (`[` text, cursor at start + 1)
-		if (this.#failed_link_starts.has(start) || this.#depth_capped.has(start)) {
+		if (this.#failed_link_starts.get(start) === this.#block_end || this.#depth_capped.has(start)) {
 			this.#index = start + 1;
 			this.#emit_text('[', start);
 			return;
@@ -1616,8 +1638,10 @@ export class MdzLexer {
 		// Tokenize children until ] — only `]` delimits link text; a bare `)`
 		// is ordinary content (matching the streaming parser, which has no `)`
 		// dispatch case — the reference scan finds its own `)` after `](`)
+		// The reference needs no such bound: the char that ends a block can't be in one
+		const end = Math.min(this.#block_end, this.#text.length);
 		this.#depth++;
-		while (this.#index < this.#text.length) {
+		while (this.#index < end) {
 			if (this.#text.charCodeAt(this.#index) === RIGHT_BRACKET) break;
 			if (this.#is_at_paragraph_break()) break;
 			this.#tokenize_inline();
@@ -1625,7 +1649,7 @@ export class MdzLexer {
 		this.#depth--;
 
 		// Check for ]
-		if (this.#index >= this.#text.length || this.#text.charCodeAt(this.#index) !== RIGHT_BRACKET) {
+		if (this.#index >= end || this.#text.charCodeAt(this.#index) !== RIGHT_BRACKET) {
 			// Revert - remove link_text_open and all children tokens added
 			this.#revert_tokens_from_link_open(start);
 			return;
@@ -1695,7 +1719,7 @@ export class MdzLexer {
 	 * `[` as text. Lexing resumes right after it.
 	 */
 	#revert_tokens_from_link_open(start: number): void {
-		this.#failed_link_starts.add(start);
+		this.#failed_link_starts.set(start, this.#block_end);
 		// Find and remove link_text_open and all tokens after it
 		let open_idx = -1;
 		for (let i = this.#tokens.length - 1; i >= 0; i--) {
@@ -1832,6 +1856,12 @@ export class MdzLexer {
 				this.#index++; // consume closing quote
 			}
 			attributes.push({ name, value, start: attr_start, end: this.#index });
+		}
+
+		// a quoted value can hold the `|` that ends a table cell — the cell ends there anyway
+		if (this.#index >= this.#block_end) {
+			this.#reject_tag(start, bound);
+			return;
 		}
 
 		// Check for self-closing />

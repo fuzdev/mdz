@@ -355,9 +355,6 @@ export const process_codeblock = (state: MdzStreamParserState): boolean => {
  * At a closing fence `pos` is left on the newline after it, so that `process_list_line` handles
  * what follows.
  *
- * If the input ends in a line with nothing but the stripped indent, the content keeps the newline
- * before that line, which `mdz_parse` trims.
- *
  * @nodocs
  */
 export const process_codeblock_in_item = (
@@ -408,7 +405,10 @@ export const process_codeblock_in_item = (
 		const line_end = nl === -1 ? state.buffer.length : nl;
 		const strip = line_start + Math.min(cb.fence_indent, line_indent);
 		const content = state.buffer.slice(strip, line_end);
-		emit_codeblock_text(state, cb, cb.text_id !== null ? '\n' + content : content, strip);
+		// an unclosed block loses one trailing newline, so an empty last line adds nothing
+		if (nl !== -1 || content.length > 0) {
+			emit_codeblock_text(state, cb, cb.text_id !== null ? '\n' + content : content, strip);
+		}
 		state.pos = nl === -1 ? line_end : line_end + 1;
 		state.column = 0;
 		state.prev_char = NEWLINE;

@@ -575,9 +575,11 @@ export const emit = (state: MdzStreamParserState, op: MdzOpcode): void => {
 			// propagate non-whitespace marker to the nearest Paragraph so
 			// whitespace-only paragraphs can be discarded at close — the O(1)
 			// no-paragraph check runs first so codeblock/table-cell emissions
-			// (never inside a Paragraph) skip the content scan entirely
+			// (never inside a Paragraph) skip the content scan entirely. Inline
+			// code counts even when blank, as in the sync parser
 			if (
 				op.type === 'void' ||
+				(op.type === 'text' && op.text_type === 'Code') ||
 				(state.paragraph_stack_idx !== -1 && has_non_whitespace(op.content))
 			) {
 				mark_paragraph_non_whitespace(state);

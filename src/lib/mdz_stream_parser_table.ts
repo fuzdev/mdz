@@ -395,8 +395,11 @@ const emit_inline_nodes = (state: MdzStreamParserState, nodes: Array<MdzNode>): 
 					node_type: node.type,
 					start: s,
 					name: node.name,
-					// TODO convert the attributes' positions too, they're still local
-					attributes: node.attributes
+					attributes: node.attributes.map((a) => ({
+						...a,
+						start: offset(state, a.start),
+						end: offset(state, a.end)
+					}))
 				});
 				push_stack_entry(state, id, node.type, s, '', node.name);
 				emit_inline_nodes(state, node.children);

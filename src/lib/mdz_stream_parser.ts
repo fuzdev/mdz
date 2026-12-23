@@ -122,7 +122,6 @@ import { consume_delimiter_as_text, consume_text_run } from './mdz_stream_parser
  * the input arrives.
  *
  * - A block line inside a span that closes later: `**a\n# h\nb**`.
- * - Link text that runs past the end of its heading or list item: `# [a\nb](/u)`.
  * - Emphasis, links, and tags that overlap without nesting: `**[a** b](/u)`.
  * - Link text holding brackets that aren't a link: `[[1]](/u)`.
  * - Emphasis around a tag, inside a tag of the same name: `<b>_x <b>y</b> z_</b>`.
@@ -130,7 +129,6 @@ import { consume_delimiter_as_text, consume_text_run } from './mdz_stream_parser
  * - Code that holds the delimiter of an unclosed span before it, in some chunkings.
  * - A `[text](url)` link or a tag that is still held when the input ends, as in `| [x](/u) |`.
  * - Links and tags after enough unclosed tags or `[` to reach `MAX_NESTING_DEPTH`.
- * - A paragraph of only blank inline code. It's dropped when the code arrives whole.
  */
 export class MdzStreamParser {
 	#state: MdzStreamParserState = create_state();
@@ -274,8 +272,8 @@ const remap_range = (
 };
 
 /**
- * Drains the inner document's opcodes into this state's, with their `start` and `end` mapped to
- * this state's offsets. An `append_text` always gets an explicit `end`.
+ * Drains the inner document's opcodes into this state's, with their offsets, those of attributes
+ * included, mapped to this state's. An `append_text` always gets an explicit `end`.
  */
 const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 	const blockquote = state.blockquote!;
@@ -286,6 +284,11 @@ const forward_inner_opcodes = (state: MdzStreamParserState): void => {
 	for (const op of ops) {
 		switch (op.type) {
 			case 'open':
+				op.start = mdz_remap_segments(segments, op.start);
+				if (op.attributes) {
+					for (const attribute of op.attributes) remap_range(segments, attribute);
+				}
+				break;
 			case 'revert':
 				op.start = mdz_remap_segments(segments, op.start);
 				break;
