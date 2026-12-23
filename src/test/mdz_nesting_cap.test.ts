@@ -1,6 +1,6 @@
 /**
- * Guards for the inline link/tag nesting-depth cap and the adversarial
- * backtracking cases it sits alongside (Bug 5's follow-up).
+ * Guards for the nesting budget and the adversarial backtracking cases it sits
+ * alongside (Bug 5's follow-up).
  *
  * Two concerns:
  *
@@ -10,19 +10,22 @@
  *    the normative reference the streaming parser is checked against, and it
  *    diverges from the streaming parser on exactly these adversarial inputs).
  *    These summaries pin that output so a lexer refactor can't silently move it.
- *    None of these reach the depth cap.
+ *    None of these reach the cap.
  *
- * 2. **Nesting-depth cap** — beyond `MAX_INLINE_NESTING_DEPTH` open
- *    `Link`/`Element`/`Component` containers, a further `[`/`<tag>` renders
- *    literal in both parsers. This keeps the sync lexer linear and stack-safe
- *    on pathological nesting (see `mdz_scaling.test.ts`) and is mirrored in the
- *    streaming parser so the two agree on where deep nesting stops nesting.
+ * 2. **Nesting budget** — quotes, list levels, links, and tags share
+ *    `MAX_NESTING_DEPTH`. Past it a further `>`, marker, `[`, or `<tag>` is
+ *    literal text in both parsers. The renderers recurse, so without the cap a
+ *    small input overflows the stack, and it keeps the sync lexer linear on
+ *    pathological `[`/`<tag>` nesting (see `mdz_scaling.test.ts`).
  */
 
 import { test, assert, describe } from 'vitest';
+import { render } from 'svelte/server';
+import type { Component } from 'svelte';
 
 import { mdz_parse, type MdzNode } from '#lib/mdz.ts';
-import { MAX_INLINE_NESTING_DEPTH } from '#lib/mdz_helpers.ts';
+import MdzComponent from '#lib/Mdz.svelte';
+import { MAX_NESTING_DEPTH } from '#lib/mdz_helpers.ts';
 import { MdzStreamParser } from '#lib/mdz_stream_parser.ts';
 import { mdz_opcodes_to_nodes } from '#lib/mdz_opcodes_to_nodes.ts';
 
@@ -116,7 +119,7 @@ describe('adversarial nesting output is stable (Bug 5 differential battery)', ()
 });
 
 describe('inline nesting-depth cap', () => {
-	const CAP = MAX_INLINE_NESTING_DEPTH;
+	const CAP = MAX_NESTING_DEPTH;
 
 	test('opens right up to the cap', () => {
 		// exactly CAP balanced tags nest fully — the cap is not yet reached
@@ -193,8 +196,7 @@ describe('inline nesting-depth cap', () => {
 	test('the cap applies (and resets) in every inline context', () => {
 		// heading, list item, table cell, and blockquote all reach inline
 		// tokenization through the same cap; a deep nest in each must not throw
-		// and must stay in sync/stream parity. The blockquote sub-lexes on a
-		// fresh lexer, so its depth is independent of any outer context.
+		// and must stay in sync/stream parity
 		const deep_bracket = '['.repeat(CAP + 20) + 'x';
 		const deep_tag = '<a>'.repeat(CAP + 20) + 'X';
 		for (const input of [
@@ -202,7 +204,7 @@ describe('inline nesting-depth cap', () => {
 			`- ${deep_tag}`,
 			`| ${deep_bracket} | b |\n| --- | --- |\n| c | d |\n`,
 			`> ${deep_bracket}\n\n[after](/u)`,
-			`> ${'<a>'.repeat(CAP)}X${'</a>'.repeat(CAP)}` // exactly-cap nesting inside a quote
+			`> ${'<a>'.repeat(CAP)}X${'</a>'.repeat(CAP)}` // the quote takes one level, so one tag is literal
 		]) {
 			const nodes = mdz_parse(input);
 			assert.isArray(nodes);
@@ -243,7 +245,7 @@ describe('cap-saturating asymmetric prefix — accepted sync↔stream divergence
 	// closers (append-only), so this is documented, not fixed. It refutes the
 	// stronger reading that "both parsers agree at the cap" — they agree on
 	// pure/symmetric nesting (above), not here. The flip is at exactly the cap.
-	const CAP = MAX_INLINE_NESTING_DEPTH;
+	const CAP = MAX_NESTING_DEPTH;
 
 	// each shape: a depth-saturating prefix of `n` opens, then a valid link
 	const shapes: Array<[string, (n: number) => string]> = [
@@ -281,5 +283,235 @@ describe('cap-saturating asymmetric prefix — accepted sync↔stream divergence
 		const input = '<a>'.repeat(CAP) + '[x](/u)';
 		assert.isTrue(contains_type(mdz_parse(input), 'Link'), 'sync (oracle) forms it');
 		assert.isFalse(contains_type(stream_parse(input), 'Link'), 'streaming suppresses it');
+	});
+});
+
+const BUDGETED: ReadonlySet<MdzNode['type']> = new Set([
+	'Blockquote',
+	'List',
+	'Link',
+	'Element',
+	'Component'
+]);
+
+/** How many levels of the nesting budget the deepest path of a tree uses. */
+const nesting_depth = (nodes: Array<MdzNode>): number => {
+	let max = 0;
+	for (const n of nodes) {
+		if (!('children' in n)) continue;
+		max = Math.max(max, (BUDGETED.has(n.type) ? 1 : 0) + nesting_depth(n.children));
+	}
+	return max;
+};
+
+/** The children of the innermost `Blockquote` or `ListItem`, following the last child down. */
+const innermost_block_children = (nodes: Array<MdzNode>): Array<MdzNode> => {
+	let children = nodes;
+	let found = nodes;
+	while (true) {
+		const last = children.at(-1);
+		if (last === undefined || !('children' in last)) return found;
+		children = last.children;
+		if (last.type === 'Blockquote' || last.type === 'ListItem') found = children;
+	}
+};
+
+/** Asserts that every way of feeding `input` builds the tree `mdz_parse` gives. */
+const assert_stream_parity = (label: string, input: string): void => {
+	const expected = JSON.stringify(mdz_parse(input));
+	assert.strictEqual(JSON.stringify(stream_parse(input)), expected, `${label}: one feed`);
+	for (const chunk of [1, 2, 3, 7, 64]) {
+		assert.strictEqual(
+			JSON.stringify(stream_parse_chunked(input, chunk)),
+			expected,
+			`${label}: chunk=${chunk}`
+		);
+	}
+	for (let cut = 1; cut < input.length; cut++) {
+		const p = new MdzStreamParser();
+		p.feed(input.slice(0, cut));
+		p.feed(input.slice(cut));
+		p.finish();
+		assert.strictEqual(
+			JSON.stringify(mdz_opcodes_to_nodes(p.take_opcodes())),
+			expected,
+			`${label}: cut at ${cut}`
+		);
+	}
+};
+
+describe('one nesting budget over quotes, lists, links, and tags', () => {
+	const CAP = MAX_NESTING_DEPTH;
+
+	/** `n` list levels, each a column deeper, with `a` in each item. */
+	const list_levels = (n: number): string =>
+		Array.from({ length: n }, (_, i) => `${' '.repeat(i)}- a\n`).join('');
+
+	test('deep quotes do not overflow the stack', () => {
+		for (const input of ['>'.repeat(3000) + ' a', '> '.repeat(3000) + 'a']) {
+			assert.strictEqual(nesting_depth(mdz_parse(input)), CAP);
+			assert.strictEqual(nesting_depth(stream_parse(input)), CAP);
+			assert.strictEqual(nesting_depth(stream_parse_chunked(input, 64)), CAP);
+		}
+	});
+
+	test('deep lists do not overflow the stack of a render', () => {
+		const Mdz = MdzComponent as unknown as Component<{ content: string }>;
+		const { body } = render(Mdz, { props: { content: list_levels(2000) } });
+		assert.strictEqual(body.match(/<ul/g)?.length, CAP);
+		// the deeper markers are text
+		assert.strictEqual(body.match(/- a/g)?.length, 2000 - CAP);
+	});
+
+	test('quotes open right up to the cap, and a deeper `>` is literal', () => {
+		const at = mdz_parse('>'.repeat(CAP) + ' a');
+		assert.strictEqual(nesting_depth(at), CAP);
+		assert.strictEqual(summarize(innermost_block_children(at)), 'Paragraph("a")');
+
+		for (const over of [1, 2, 50]) {
+			const past = mdz_parse('>'.repeat(CAP + over) + ' a');
+			assert.strictEqual(nesting_depth(past), CAP);
+			assert.strictEqual(
+				summarize(innermost_block_children(past)),
+				`Paragraph("${'>'.repeat(over)} a")`
+			);
+		}
+	});
+
+	test('list levels open right up to the cap, and a deeper marker starts a paragraph', () => {
+		assert.strictEqual(summarize(innermost_block_children(mdz_parse(list_levels(CAP)))), '"a"');
+		const indent = ' '.repeat(CAP);
+		const past = mdz_parse(
+			`${list_levels(CAP)}${indent}- b\n${indent}  still b\n${indent}  1. c\n${indent}- d\n`
+		);
+		assert.strictEqual(nesting_depth(past), CAP);
+		assert.strictEqual(
+			summarize(innermost_block_children(past)),
+			'"a" Paragraph("- b\nstill b") Paragraph("1. c") Paragraph("- d")'.replace('\n', '\\n')
+		);
+	});
+
+	test('in a list item, a `>` past the cap starts a paragraph', () => {
+		const prefix = '>'.repeat(CAP - 1) + ' ';
+		const nodes = mdz_parse(`${prefix}- a\n${prefix}  > b\n${prefix}  > c\n`);
+		assert.strictEqual(
+			summarize(innermost_block_children(nodes)),
+			'"a" Paragraph("> b") Paragraph("> c")'
+		);
+	});
+
+	// each builds `n` levels, with the last ones made by the construct it names
+	const mixes: Array<[label: string, build: (n: number) => string]> = [
+		['tags in a quote', (n) => `${'>'.repeat(n - 2)} <a><b>x</b></a>\n`],
+		['a link in a tag in a quote', (n) => `${'>'.repeat(n - 2)} <a>[x](/u)</a>\n`],
+		['a tag in a link in a quote', (n) => `${'>'.repeat(n - 2)} [<a>x</a>](/u)\n`],
+		['a heading', (n) => `${'>'.repeat(n - 2)} # <a>[x](/u)</a>\n`],
+		[
+			'a table cell',
+			(n) => {
+				const q = '>'.repeat(n - 2);
+				return `${q} | <a>[x](/u)</a> | b |\n${q} | --- | --- |\n${q} | c | [<a>d</a>](/u) |\n`;
+			}
+		],
+		[
+			'a table in a list item',
+			(n) => {
+				const q = '>'.repeat(n - 3);
+				return `${q} - a\n${q}   | <a>[x](/u)</a> |\n${q}   | --- |\n${q}   | [<a>d</a>](/u) |\n`;
+			}
+		],
+		[
+			'tags in a list item and its paragraph',
+			(n) => {
+				const q = '>'.repeat(n - 3);
+				return `${q} - <a>[x](/u)</a>\n${q}\n${q}   <a>[y](/u)</a>\n`;
+			}
+		],
+		[
+			'a list in a quote in an item',
+			(n) => {
+				const q = '>'.repeat(n - 4);
+				return `${q} - a\n${q}   > - b\n${q}   >   > c\n${q}   > d\n`;
+			}
+		],
+		[
+			'a quote and a list in a nested item',
+			(n) => {
+				const q = '>'.repeat(n - 3);
+				return `${q} - a\n${q}   - b\n${q}     > c\n${q}     - d\n${q}       e\n${q}   > f\n`;
+			}
+		],
+		// the quote belongs to the outer item, so the nested level is closed before it counts
+		[
+			'a quote after a dedent',
+			(n) => {
+				const q = '>'.repeat(n - 2);
+				return `${q} - a\n${q}   - b\n${q}  > c\n${q} - d\n`;
+			}
+		],
+		['tags alone', (n) => `${'<a>'.repeat(n)}x${'</a>'.repeat(n)}\n`]
+	];
+
+	test.each(mixes)('%s: never past the cap, and the parsers agree', (label, build) => {
+		// up to three levels past
+		for (const n of [CAP - 1, CAP, CAP + 1, CAP + 2, CAP + 3]) {
+			const input = build(n);
+			assert.strictEqual(nesting_depth(mdz_parse(input)), Math.min(n, CAP), `n=${n}`);
+			assert_stream_parity(`${label}, n=${n}`, input);
+		}
+	});
+
+	test('unclosed tags before a block do not count against it', () => {
+		// they are inline, and gone once the block starts
+		assert_stream_parity('quote', `${'<a>'.repeat(CAP + 1)}\n> b\n`);
+		assert_stream_parity(
+			'list',
+			`${'['.repeat(CAP + 1)}\n- b\n  - ${'<a>'.repeat(CAP)}\n    - c\n`
+		);
+	});
+
+	test('sync and streaming agree at and past the cap, however the input is cut', () => {
+		for (const n of [CAP - 1, CAP, CAP + 1, CAP + 2, CAP * 2]) {
+			const tight = '>'.repeat(n);
+			const spaced = '> '.repeat(n);
+			for (const [label, input] of [
+				['tight', `${tight} a`],
+				['spaced', `${spaced}a\n`],
+				['no content', `${tight}\n`],
+				['no marker space', `${tight}a\n`],
+				['a second line', `${tight} a\n${tight} b\n`],
+				['a bare line between', `${tight} a\n${tight}\n${tight} b\n`],
+				['shallower, then deep again', `${tight} a\n> b\n${tight} c\n`],
+				['deep after a paragraph', `${'>'.repeat(CAP)} a\n${tight} b\n`],
+				['span over the lines', `${tight} **a\n${tight} b**\n`],
+				['other blocks', `${tight} # h\n${tight} - i\n${tight}   - j\n${tight} ---\n`]
+			] as const) {
+				assert_stream_parity(`${label}, n=${n}`, input);
+			}
+		}
+	});
+
+	test('sync and streaming agree on lists past the cap', () => {
+		for (const n of [CAP - 1, CAP, CAP + 1, CAP + 2]) {
+			const input = `${list_levels(n)}\n${' '.repeat(n)}- b\n - c\n\n${' '.repeat(n)}> d\n`;
+			const expected = JSON.stringify(mdz_parse(input));
+			for (const chunk of [1, 2, 7, 64, input.length]) {
+				assert.strictEqual(
+					JSON.stringify(stream_parse_chunked(input, chunk)),
+					expected,
+					`chunk=${chunk} n=${n}`
+				);
+			}
+		}
+	});
+
+	test('the budget is per nest: a later quote or list opens again', () => {
+		for (const [input, expected] of [
+			[`${'>'.repeat(CAP + 5)} a\n\n> b\n`, 'Blockquote(Paragraph("b"))'],
+			[`${'>'.repeat(CAP + 5)} a\n\n- b\n  - c\n`, 'List(ListItem("b" List(ListItem("c"))))']
+		] as const) {
+			assert.strictEqual(summarize(mdz_parse(input).slice(1)), expected);
+			assert_stream_parity(expected, input);
+		}
 	});
 });

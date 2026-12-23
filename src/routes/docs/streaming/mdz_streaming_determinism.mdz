@@ -16,7 +16,7 @@ These kinds of divergence are known, and the list may not be whole:
 - **Overlapping spans.** When emphasis, a link, and a tag overlap without nesting, the parsers can keep different ones, as in `**[a** b](/u)`.
 - **Link text past its block.** In `# [a\nb](/u)` the newline ends the heading and the link fails, while the one-shot parse makes the link.
 - **Nested kinds.** `[[1]](/u)` is a link when streamed and literal in the one-shot parse. In `<b>_x <b>y</b> z_</b>` the emphasis forms only when streamed.
-- **The nesting cap.** After 100 unclosed tags, a later link or tag stays text only when streamed.
+- **The nesting cap.** Unclosed tags and `[` count toward the budget of 32 levels when streamed, so once they use it up, a later link or tag in the paragraph stays text only when streamed.
 - **Blank inline code.** A paragraph of only blank inline code is dropped when it arrives whole.
 
 Chunked-equals-one-shot is asserted across chunk sizes in `src/test/mdz_parser_parity.test.ts`, including failed-closer and delimiter-run inputs.

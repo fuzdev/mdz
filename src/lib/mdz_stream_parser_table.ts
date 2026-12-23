@@ -28,6 +28,7 @@ import {
 	close_paragraph,
 	emit,
 	flush_text,
+	hold_line_start,
 	offset,
 	pop_stack_entry,
 	push_stack_entry
@@ -70,7 +71,7 @@ export const try_table_start = (state: MdzStreamParserState, forced: boolean): T
 	state.table = {
 		id: table_id,
 		item_indent: null,
-		cell_parser: new MdzTableCellParser(state.buffer)
+		cell_parser: new MdzTableCellParser(state.buffer, state.block_depth)
 	};
 
 	emit_table_row(state, header_cells, true, start, header_end);
@@ -162,6 +163,7 @@ const process_table_line_in_item = (
 			close_table(state);
 			return true;
 		}
+		hold_line_start(state);
 		return false; // indent-only / incomplete line — hold
 	}
 	if (j - line_start <= item_indent || state.buffer.charCodeAt(j) !== PIPE) {
@@ -274,7 +276,7 @@ export const open_table_in_item = (
 	state.table = {
 		id: table_id,
 		item_indent: marker_indent,
-		cell_parser: new MdzTableCellParser(state.buffer)
+		cell_parser: new MdzTableCellParser(state.buffer, state.block_depth)
 	};
 	emit_table_row(state, head.header_cells, true, header_first, head.header_end);
 	// leave the cursor on the delimiter's newline (or EOF) — the in-item body-row

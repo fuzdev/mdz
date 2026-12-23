@@ -403,7 +403,7 @@ A non-self-closing tag commits only if its exact closing tag exists later in the
 
 **Tag scoping.** A tag's children are a bounded region, like a heading line or a list-item run: an inline delimiter inside the tag never pairs across the closing tag (in ``<b>`a</b>x` ``, the backtick is literal — a code span can't swallow `</b>`), and a nested same-name tag consumes the nearest closer, leaving the outer tag to find its own later (`<b>x<b>y</b></b>` nests; when no closer remains for the outer tag, it degrades to literal `<` and the rest re-parses).
 
-**Inline nesting is bounded.** Link and tag containers nest only so deep — past a fixed cap, a further `[` or `<tag>` renders as literal text instead of opening a new container. It's a strict untrusted-content bound (CommonMark permits such a limit), set deliberately far above any real content, so only pathological input reaches it. Delimiters (`**`, `_`, `~~`, `` ` ``) don't count toward the cap — first-closer-wins keeps them from deep-nesting on their own.
+**Nesting is bounded.** Blockquotes, list levels, links, and tags share one budget of 32 levels. Past it a further `>`, list marker, `[`, or `<tag>` is literal text, and in a list item a line with such a `>` or marker starts a paragraph. It's a strict untrusted-content bound (CommonMark permits such a limit), so that deep content can't overflow the stack of the page that renders it. Delimiters (`**`, `_`, `~~`, `` ` ``) don't count toward the cap — first-closer-wins keeps them from deep-nesting on their own.
 
 Components and elements must be registered (via `MdzRoot` or the contexts directly) to render; unregistered tags render as inert `<Name />` placeholders. See [usage](/docs/usage) for the registration API.
 

@@ -43,8 +43,8 @@ import {
 	HR_HYPHEN_COUNT,
 	MIN_CODEBLOCK_BACKTICKS,
 	MAX_HEADING_LEVEL,
-	MAX_INLINE_NESTING_DEPTH,
 	MAX_LIST_NUMBER_DIGITS,
+	MAX_NESTING_DEPTH,
 	match_url_prefix_case_insensitive,
 	is_at_relative_path,
 	is_line_whitespace,
@@ -330,8 +330,11 @@ export class MdzLexer {
 	 * the wider one of a later attempt.
 	 */
 	#failed_tag: Set<string> = new Set();
-	/** The number of links and tags being recursed into, capped at `MAX_INLINE_NESTING_DEPTH`. */
-	#inline_depth: number = 0;
+	/**
+	 * The number of quotes, list levels, links, and tags open here, those around this text
+	 * included, capped at `MAX_NESTING_DEPTH`.
+	 */
+	#depth: number;
 	/**
 	 * Start offsets of `[`s and `<`s that the nesting cap made literal. They stay literal when
 	 * lexed again from a shallower depth, where opening them would bring back the quadratic
@@ -339,8 +342,10 @@ export class MdzLexer {
 	 */
 	#depth_capped: Set<number> = new Set();
 
-	constructor(text: string) {
+	/** @param depth - how much of `MAX_NESTING_DEPTH` is used around `text` */
+	constructor(text: string, depth: number = 0) {
 		this.#text = text;
+		this.#depth = depth;
 	}
 
 	/**
@@ -422,9 +427,6 @@ export class MdzLexer {
 	 */
 	lex_table_cell(cell_start: number, cell_end: number): Array<MdzToken> {
 		this.#tokens = [];
-		// depth is balanced back to 0 per cell, but pin it so a future early-return
-		// between an `#inline_depth++` and its decrement can't leak into the next cell
-		this.#inline_depth = 0;
 		this.#tokenize_cell_inline(cell_start, cell_end);
 		return this.#tokens;
 	}
@@ -628,9 +630,10 @@ export class MdzLexer {
 
 	/**
 	 * Tokenizes a blockquote and the blank lines after it. Returns `false` with no side effects
-	 * when the current line doesn't open one.
+	 * when the current line doesn't open one, or when the nesting cap makes its `>` literal.
 	 */
 	#tokenize_blockquote(): boolean {
+		if (this.#depth >= MAX_NESTING_DEPTH) return false;
 		if (this.#text.charCodeAt(this.#index) !== RIGHT_ANGLE) return false;
 		if (!this.#is_blockquote_opener(this.#index)) return false;
 		this.#tokenize_blockquote_at(this.#index, -1);
@@ -691,7 +694,7 @@ export class MdzLexer {
 		}
 
 		this.#tokens.push({ type: 'blockquote_open', start: first, end: first });
-		const inner_tokens = new MdzLexer(parts.join('')).tokenize();
+		const inner_tokens = new MdzLexer(parts.join(''), this.#depth + 1).tokenize();
 		for (const token of inner_tokens) {
 			// an empty token stays empty — its end follows its start forward
 			const inner_start = token.start;
@@ -860,9 +863,11 @@ export class MdzLexer {
 	 * Tokenizes a whole list from its first marker, at column 0, with its nested lists and the
 	 * blocks in its items. Returns `false` with no side effects when the current line doesn't
 	 * open one: it has no marker, an empty one, or an ordered one other than `1.` that would
-	 * interrupt a paragraph. The streaming parser's twin is `mdz_stream_parser_list.ts`.
+	 * interrupt a paragraph, or the nesting cap makes the marker literal. The streaming parser's
+	 * twin is `mdz_stream_parser_list.ts`.
 	 */
 	#tokenize_list(): boolean {
+		if (this.#depth >= MAX_NESTING_DEPTH) return false;
 		const first_marker = this.#match_list_marker(this.#index);
 		if (first_marker === null || first_marker.empty) return false;
 		// ordered interrupt guard: only `1.` opens an ordered list against a
@@ -908,8 +913,11 @@ export class MdzLexer {
 			const deepest = levels[levels.length - 1]!;
 			const marker = this.#match_list_marker(first);
 
-			if (marker !== null && !marker.empty) {
-				if (indent > deepest.indent) {
+			// past the nesting cap a deeper marker is a paragraph child, by the last
+			// branch below
+			const nests = indent > deepest.indent;
+			if (marker !== null && !marker.empty && !(nests && this.#depth >= MAX_NESTING_DEPTH)) {
+				if (nests) {
 					// indenting past the deepest level nests (any ordered number here:
 					// the `2024.`-guard lives in the run scanner, and reaching this
 					// line means a blank or block boundary intervened)
@@ -975,10 +983,12 @@ export class MdzLexer {
 
 			// a deeper quote-opener line becomes a blockquote child of the item
 			// it would otherwise continue (the fence precedent — interrupts a
-			// current run without a blank line)
+			// current run without a blank line). Past the nesting cap it's a
+			// paragraph child, by the last branch below
 			if (indent > 0 && this.#text.charCodeAt(first) === RIGHT_ANGLE) {
 				const target_idx = this.#list_continuation_target(levels, indent);
-				if (target_idx !== -1 && this.#is_blockquote_opener(first)) {
+				const depth = this.#depth - (levels.length - 1 - target_idx); // at the target item
+				if (target_idx !== -1 && depth < MAX_NESTING_DEPTH && this.#is_blockquote_opener(first)) {
 					while (levels.length - 1 > target_idx) {
 						this.#list_close(levels);
 					}
@@ -1123,6 +1133,7 @@ export class MdzLexer {
 		});
 		this.#list_item_open(marker);
 		levels.push({ indent, ordered: marker.ordered });
+		this.#depth++;
 	}
 
 	#list_item_open(marker: MdzListMarker): void {
@@ -1144,6 +1155,7 @@ export class MdzLexer {
 		this.#tokens.push({ type: 'list_item_close', start: this.#index, end: this.#index });
 		this.#tokens.push({ type: 'list_close', start: this.#index, end: this.#index });
 		levels.pop();
+		this.#depth--;
 	}
 
 	/**
@@ -1590,7 +1602,7 @@ export class MdzLexer {
 		}
 		// nesting-depth cap: too deep to open — render literal and record the
 		// suppression so a shallower re-lex short-circuits here too
-		if (this.#inline_depth >= MAX_INLINE_NESTING_DEPTH) {
+		if (this.#depth >= MAX_NESTING_DEPTH) {
 			this.#depth_capped.add(start);
 			this.#index = start + 1;
 			this.#emit_text('[', start);
@@ -1604,13 +1616,13 @@ export class MdzLexer {
 		// Tokenize children until ] — only `]` delimits link text; a bare `)`
 		// is ordinary content (matching the streaming parser, which has no `)`
 		// dispatch case — the reference scan finds its own `)` after `](`)
-		this.#inline_depth++;
+		this.#depth++;
 		while (this.#index < this.#text.length) {
 			if (this.#text.charCodeAt(this.#index) === RIGHT_BRACKET) break;
 			if (this.#is_at_paragraph_break()) break;
 			this.#tokenize_inline();
 		}
-		this.#inline_depth--;
+		this.#depth--;
 
 		// Check for ]
 		if (this.#index >= this.#text.length || this.#text.charCodeAt(this.#index) !== RIGHT_BRACKET) {
@@ -1720,7 +1732,7 @@ export class MdzLexer {
 		// nesting-depth cap: too deep to open a tag — render literal and record
 		// the suppression (position-keyed) so a shallower re-lex short-circuits
 		// here too, keeping the revert re-scan linear
-		if (this.#inline_depth >= MAX_INLINE_NESTING_DEPTH) {
+		if (this.#depth >= MAX_NESTING_DEPTH) {
 			this.#depth_capped.add(start);
 			this.#index = start + 1;
 			this.#emit_text('<', start);
@@ -1884,10 +1896,10 @@ export class MdzLexer {
 		// the code span). Recomputed per iteration because a nested same-name
 		// tag legitimately consumes the nearest closer (`<b>x<b>y</b></b>`).
 		const saved_max = this.#max_search_index;
-		this.#inline_depth++;
+		this.#depth++;
 		while (this.#index < this.#text.length) {
 			if (this.#match(closing_tag)) {
-				this.#inline_depth--;
+				this.#depth--;
 				this.#max_search_index = saved_max;
 				const close_start = this.#index;
 				this.#index += closing_tag.length;
@@ -1910,7 +1922,7 @@ export class MdzLexer {
 			this.#max_search_index = next_close;
 			this.#tokenize_inline();
 		}
-		this.#inline_depth--;
+		this.#depth--;
 
 		// No valid closer left — revert: drop the open token and all consumed
 		// children tokens, emit `<` as text, and re-lex from the next char

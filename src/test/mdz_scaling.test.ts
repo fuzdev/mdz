@@ -42,7 +42,7 @@ const feed_once = (content: string): number => {
 };
 
 // Bug 5 — nested unclosed `[` / same-name `<tag>` in the sync lexer. The
-// failure memo killed the 2ⁿ blowup; the `MAX_INLINE_NESTING_DEPTH` cap then
+// failure memo killed the 2ⁿ blowup; the `MAX_NESTING_DEPTH` cap then
 // made the sync path linear AND stack-safe (deeper opens render literal instead
 // of recursing, bounding both the recursion depth and the number of reverting
 // re-scans). At n=50_000 the fixed lexer runs in well under a second; any
@@ -66,6 +66,18 @@ describe('nested inline constructs are linear and stack-safe (Bug 5)', () => {
 	test('streaming table cell (delegates to the sync lexer)', { timeout: SYNC_DEEP_TIMEOUT }, () => {
 		const table = `| ${'['.repeat(50_000)}X | b |\n| --- | --- |\n| c | d |\n`;
 		assert.isAbove(feed_once(table), 0);
+	});
+});
+
+// Each blockquote level is a nested parser, so `MAX_NESTING_DEPTH` is
+// what bounds the recursion. Uncapped, both parsers throw a RangeError here.
+describe('nested blockquotes are stack-safe', () => {
+	const DEEP = '>'.repeat(50_000) + ' a';
+	test('sync', { timeout: GUARD_TIMEOUT }, () => {
+		assert.isArray(mdz_parse(DEEP));
+	});
+	test('streaming', { timeout: GUARD_TIMEOUT }, () => {
+		assert.isAbove(feed_once(DEEP), 0);
 	});
 });
 
@@ -112,6 +124,27 @@ describe('streaming held-candidate scans stay linear', () => {
 			assert.isAbove(feed_once('- ' + '_a '.repeat(BIG * 3)), 0);
 		}
 	);
+	// the start of a line that can't be classified yet, which a skip of the rescan keeps
+	// linear (`extend_line_start_hold`)
+	test.each([
+		['a run of `>`', '>'.repeat(BIG)],
+		['a spaced run of `>`', '> '.repeat(BIG / 2)],
+		['a run of `>` in a quote', '> a\n' + '>'.repeat(BIG)],
+		['a run of `>` in a list item', '- a\n  ' + '>'.repeat(BIG)],
+		['whitespace at the start', ' '.repeat(BIG)],
+		['whitespace after a paragraph line', 'a\n' + ' '.repeat(BIG)],
+		['whitespace after a list line', '- a\n' + ' '.repeat(BIG)],
+		['whitespace after a quote in a list item', '- a\n  > a\n' + ' '.repeat(BIG)],
+		['whitespace after a table in a list item', '- a\n  | a |\n  | - |\n' + ' '.repeat(BIG)],
+		['whitespace after a list marker', '- ' + ' '.repeat(BIG)],
+		['whitespace after an ordered marker', '1. ' + ' '.repeat(BIG)],
+		['whitespace after a nested list marker', '- a\n  - ' + ' '.repeat(BIG)],
+		['whitespace after `#`', '# ' + ' '.repeat(BIG)],
+		['whitespace after `---`', '---' + ' '.repeat(BIG)]
+	])('held line start: %s', { timeout: GUARD_TIMEOUT }, (_label, input) => {
+		// 4B chunks, for more rescans of a scan this cheap
+		assert.isAbove(feed_chunked(input + 'a', 4), 0);
+	});
 	test('deep nesting stays linear (iterative streaming path)', { timeout: GUARD_TIMEOUT }, () => {
 		assert.isAbove(feed_once('['.repeat(50_000) + 'x'), 0);
 	});

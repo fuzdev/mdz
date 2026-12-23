@@ -14,7 +14,7 @@ import {
 	EQUALS,
 	LEFT_BRACKET,
 	LEFT_PAREN,
-	MAX_INLINE_NESTING_DEPTH,
+	MAX_NESTING_DEPTH,
 	RIGHT_ANGLE,
 	RIGHT_BRACKET,
 	RIGHT_PAREN,
@@ -52,7 +52,7 @@ export const try_link_open = (state: MdzStreamParserState): boolean => {
 	// nesting-depth cap: too deep to open — render `[` literal, matching the
 	// sync lexer's `#tokenize_markdown_link` cap (keeps the two parsers agreeing
 	// on where deep `[` stops nesting)
-	if (state.open_link_tag_depth >= MAX_INLINE_NESTING_DEPTH) {
+	if (state.block_depth + state.open_link_tag_depth >= MAX_NESTING_DEPTH) {
 		consume_delimiter_as_text(state, '[');
 		return true;
 	}
@@ -196,7 +196,7 @@ export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 	// render `<` literal, matching the sync lexer's `#tokenize_tag` cap. Checked
 	// after the closer/hold cases above (a `</…>` closer still closes; a `<` at
 	// the buffer end still holds), so only genuine opens are suppressed.
-	if (state.open_link_tag_depth >= MAX_INLINE_NESTING_DEPTH) {
+	if (state.block_depth + state.open_link_tag_depth >= MAX_NESTING_DEPTH) {
 		consume_delimiter_as_text(state, '<');
 		return 'consumed';
 	}
@@ -350,7 +350,7 @@ export const try_close_tag = (state: MdzStreamParserState): TryResult => {
 	i++; // past >
 
 	// skip walking the stack when no tag of this name is open (the walk is bounded
-	// by `MAX_INLINE_NESTING_DEPTH`)
+	// by `MAX_NESTING_DEPTH`)
 	if (!state.open_tag_counts?.get(name)) return 'not_match';
 
 	// find matching open tag on stack

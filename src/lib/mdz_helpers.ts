@@ -111,21 +111,22 @@ export const MAX_LIST_NUMBER_DIGITS = 9; // Ordered list markers cap at 9 digits
 /** @nodocs */
 export const MAX_HEADING_LEVEL = 6; // Headings support levels 1-6
 /**
- * How many links and tags can nest. With this many `Link`, `Element`, and `Component`
- * containers open, a further `[` or `<tag>` is literal text in both parsers. The value is set
- * far above real content.
+ * How deep content can nest: one budget for blockquotes, list levels, links, and tags together. With
+ * this many open around it, a further `>`, list marker, `[`, or `<tag>` is literal text in both
+ * parsers. In a list item, a line with such a `>` or marker starts a paragraph.
  *
- * The cap bounds the sync lexer's recursion into links and tags, so nesting them can't overflow the
- * stack, and with the lexer's failure memos it keeps that nesting linear in the input. Delimiters
- * like `**` aren't counted: the first closer wins, so one kind can't nest in itself.
+ * The cap is there for the renderers, which recurse: far shallower content than the parsers can take
+ * overflows the stack of a browser that mounts it. It also keeps failed links and tags linear in the
+ * input, with the lexer's failure memos. Delimiters like `**` aren't counted: the first closer wins,
+ * so one kind can't nest in itself.
  *
- * The parsers can disagree after this many unclosed tags. The streaming parser still counts
- * them as open, so a later tag is literal text there. The lexer rejects a tag with no closer up
- * front, so it opens the later one.
+ * The parsers can disagree once unclosed tags or `[` use up the budget. The streaming parser still
+ * counts them as open, so a later tag or link is literal text there. The lexer rejects
+ * a tag with no closer up front and gives back what a failed link used, so it can open the later one.
  *
  * @nodocs
  */
-export const MAX_INLINE_NESTING_DEPTH = 100;
+export const MAX_NESTING_DEPTH = 32;
 /** @nodocs */
 export const HTTPS_PREFIX_LENGTH = 8; // Length of "https://"
 /** @nodocs */

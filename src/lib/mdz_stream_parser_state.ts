@@ -16,7 +16,14 @@
 
 import type { MdzNodeTypeContainer, MdzNodeId, MdzOpcode } from './mdz_opcodes.ts';
 import type { MdzTableCellParser } from './mdz.ts';
-import { NEWLINE, has_non_whitespace, mdz_heading_id_from_text } from './mdz_helpers.ts';
+import {
+	NEWLINE,
+	RIGHT_ANGLE,
+	SPACE,
+	has_non_whitespace,
+	is_line_whitespace,
+	mdz_heading_id_from_text
+} from './mdz_helpers.ts';
 import { mdz_debug_work } from './mdz_debug_work.ts';
 
 /**
@@ -162,6 +169,19 @@ export interface PendingUrl {
 }
 
 /**
+ * A hold that some input can't end, as it can't decide the held line. Another `>` of an unbroken
+ * marker run never does. Line whitespace doesn't either, unless `markers_only`: then only one space
+ * after a `>` is allowed.
+ *
+ * @nodocs
+ */
+export interface LineStartHold {
+	markers_only: boolean;
+	/** The last chars held, two at most, which say what a next `>` or space means. */
+	tail: string;
+}
+
+/**
  * The mutable state of the streaming parser for one document. Each open blockquote has a state of
  * its own.
  *
@@ -198,6 +218,11 @@ export interface MdzStreamParserState {
 	/** The open blockquote, or `null`. While it's set, all input goes through it. */
 	blockquote: MdzBlockquoteState | null;
 	/**
+	 * How many quotes and list levels are open here, those around this document included. Links and
+	 * tags use the rest of `MAX_NESTING_DEPTH` (see `open_link_tag_depth`).
+	 */
+	block_depth: number;
+	/**
 	 * The open table, or `null`. While it's set, `process_table_line` takes each line as a body row
 	 * or closes the table. `item_indent` is the marker indent of the list item holding the table,
 	 * or `null` at the top level.
@@ -219,9 +244,9 @@ export interface MdzStreamParserState {
 	search_memo: Map<string, BufferSearchMemo> | null;
 	open_counts: OpenInlineCounts;
 	/**
-	 * How many `Link`, `Element`, and `Component` frames are open, capped at
-	 * `MAX_INLINE_NESTING_DEPTH`. This counts a tag as soon as it opens, while the lexer's
-	 * `#inline_depth` leaves out a tag that has no closer.
+	 * How many `Link`, `Element`, and `Component` frames are open. With `block_depth` it's capped at
+	 * `MAX_NESTING_DEPTH`. This counts a tag as soon as it opens, while the lexer's `#depth` leaves
+	 * out a tag that has no closer.
 	 */
 	open_link_tag_depth: number;
 	/**
@@ -255,6 +280,11 @@ export interface MdzStreamParserState {
 	 * `take_opcodes` has drained the queue. `null` once an open, close, or revert follows it.
 	 */
 	last_text_id: MdzNodeId | null;
+	/**
+	 * Set while the end of the buffer is held as the start of a line, for `extend_line_start_hold`
+	 * (see `hold_line_start`).
+	 */
+	line_start_hold: LineStartHold | null;
 	/** Whether the most recent text emission's content ended in `'\n'`. */
 	last_text_ended_with_newline: boolean;
 	/**
@@ -266,8 +296,11 @@ export interface MdzStreamParserState {
 	last_text_was_singleton_newline: boolean;
 }
 
-/** @nodocs */
-export const create_state = (): MdzStreamParserState => ({
+/**
+ * @param block_depth - how many quotes and list levels are around the document
+ * @nodocs
+ */
+export const create_state = (block_depth: number = 0): MdzStreamParserState => ({
 	buffer: '',
 	pos: 0,
 	opcodes: [],
@@ -283,6 +316,7 @@ export const create_state = (): MdzStreamParserState => ({
 	codeblock: null,
 	list_levels: [],
 	blockquote: null,
+	block_depth,
 	table: null,
 	in_list_item_run: false,
 	last_empty_item_end: 0,
@@ -301,9 +335,66 @@ export const create_state = (): MdzStreamParserState => ({
 	skip_blank_lines: true,
 	paragraph_stack_idx: -1,
 	last_text_id: null,
+	line_start_hold: null,
 	last_text_ended_with_newline: false,
 	last_text_was_singleton_newline: false
 });
+
+/**
+ * Records that the text from `pos` on is held as the start of a line. Call it only where the hold
+ * would outlast everything that `LineStartHold` allows.
+ *
+ * @nodocs
+ */
+export const hold_line_start = (
+	state: MdzStreamParserState,
+	markers_only: boolean = false
+): void => {
+	const { buffer } = state;
+	state.line_start_hold = {
+		markers_only,
+		tail: buffer.slice(Math.max(state.pos, buffer.length - 2))
+	};
+};
+
+/**
+ * Like `hold_line_start`, for a line that begins with a marker such as `-` or `#`. Only the
+ * whitespace after the marker can go on without deciding the line, so before that it does nothing.
+ *
+ * @nodocs
+ */
+export const hold_marker = (state: MdzStreamParserState): void => {
+	if (is_line_whitespace(state.buffer.charCodeAt(state.buffer.length - 1))) hold_line_start(state);
+};
+
+/**
+ * Adds `chunk` to the buffer when it can't end the current `line_start_hold`, and returns whether
+ * it did. This saves scanning the held text again on every chunk, which is quadratic in a long run
+ * of `>` or whitespace that arrives in small ones.
+ *
+ * @nodocs
+ */
+export const extend_line_start_hold = (state: MdzStreamParserState, chunk: string): boolean => {
+	const hold = state.line_start_hold;
+	if (hold === null) return false;
+	let before = hold.tail.length > 1 ? hold.tail.charCodeAt(0) : -1;
+	let last = hold.tail.charCodeAt(hold.tail.length - 1);
+	for (let i = 0; i < chunk.length; i++) {
+		const c = chunk.charCodeAt(i);
+		const extends_hold =
+			c === RIGHT_ANGLE
+				? last === RIGHT_ANGLE || (last === SPACE && before === RIGHT_ANGLE)
+				: hold.markers_only
+					? c === SPACE && last === RIGHT_ANGLE
+					: is_line_whitespace(c);
+		if (!extends_hold) return false;
+		before = last;
+		last = c;
+	}
+	hold.tail = (hold.tail + chunk).slice(-2);
+	state.buffer += chunk;
+	return true;
+};
 
 /** @nodocs */
 export const alloc_id = (state: MdzStreamParserState): MdzNodeId => state.next_id++;
@@ -878,6 +969,7 @@ export const close_list_level = (state: MdzStreamParserState): void => {
 	const entry = pop_stack_entry(state);
 	emit(state, { type: 'close', id: entry.id, end: offset(state) });
 	state.list_levels.pop();
+	state.block_depth--;
 };
 
 /**

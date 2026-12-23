@@ -57,7 +57,7 @@ delimiter/closing-tag searches must not rescan — the sync `#index_of` memo),
 "mismatched tags" (a closer that matches no open tag walks a stack that the nesting cap keeps short), "hold
 line code" / "hold line link" (held candidates re-entered every feed must
 resume their terminator scans via the `buffer_index_of` memo, not rescan the
-growing line), and "nested inline cap" (deep `[`/`<a>` past the inline nesting
+growing line), and "nested inline cap" (deep `[`/`<a>` past the nesting
 cap — the sync lexer's revert re-scan and the streaming `open_link_tag_depth`
 cap must keep both parsers linear and overflow-free). A residual super-linear term remains when a hold pins the
 buffer against compaction (V8 rope flattening per feed) — only a chunked
@@ -98,11 +98,11 @@ code render through an injection seam (see below).
 mdz is a **markdown dialect and renderer**:
 
 - a deliberately small, unambiguous grammar (no setext headings, no reference
-  links, intraword delimiters stay literal, inline link/tag nesting capped so
-  deeply nested `[`/`<tag>` render literal — a strict untrusted-content bound (both
-  parsers agree on pure nesting; on a cap-saturating prefix of _unclosed_ tags
-  they diverge, adversarial-only — see `MAX_INLINE_NESTING_DEPTH`); only
-  pathological input reaches it)
+  links, intraword delimiters stay literal, one nesting budget over quotes, list
+  levels, links, and tags — past it a `>`, list marker, `[`, or `<tag>` renders
+  literal, a strict untrusted-content bound that keeps the recursive renderers
+  off the stack's limit; both parsers agree on it except after enough _unclosed_
+  tags or `[` to reach it — see `MAX_NESTING_DEPTH`)
 - an incremental streaming parser (`MdzStreamParser`) producing opcodes, for
   rendering partial/streaming input
 - a synchronous parser (`mdz_parse`) producing an `MdzNode` tree
@@ -337,7 +337,7 @@ Svelte's own on both sides. Complexity invariants are guarded two ways:
 `mdz_scaling_ratio.test.ts` asserts machine-independent work ratios via the
 `mdz_debug_work` counter (2× input → ~2× work is linear, ~4× quadratic — a
 ratio, so thermal drift cancels); `mdz_nesting_cap.test.ts` locks the
-`MAX_INLINE_NESTING_DEPTH` boundary and the sync/stream differential battery.
+`MAX_NESTING_DEPTH` boundary and the sync/stream differential battery.
 Fixture-based tests drive both the parser and the preprocessor:
 
 | Category                          | Input          | Tests                       |

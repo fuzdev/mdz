@@ -297,7 +297,7 @@ Functions with Array<string>, Promise<void>, and Map<string, number> in prose.
 	{
 		name: 'nested inline cap',
 		// The Bug 5 pathology: deeply nested `[` and same-name `<a>` past the
-		// inline nesting cap (`MAX_INLINE_NESTING_DEPTH`). Uncapped, the sync
+		// nesting cap (`MAX_NESTING_DEPTH`). Uncapped, the sync
 		// lexer's rewind-and-retokenize failure path is O(n²) and stack-overflows
 		// here; the cap bounds it to ≤ cap opens (≤ cap reverts, each re-scanning
 		// a bounded tail) and the streaming parser caps via `open_link_tag_depth`.

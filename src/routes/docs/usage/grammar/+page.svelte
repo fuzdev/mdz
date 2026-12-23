@@ -220,11 +220,12 @@
 				</td>
 			</tr>
 			<tr>
-				<td>inline nesting depth</td>
+				<td>nesting depth</td>
 				<td>no depth limit</td>
 				<td>
-					link/tag containers cap out — deeply nested <code>[</code>/<code>&lt;tag&gt;</code> render
-					literal (a strict untrusted-content bound)
+					32 levels of quotes, lists, links, and tags together — past that a <code>&gt;</code>, list
+					marker, <code>[</code>, or <code>&lt;tag&gt;</code> is literal (a strict untrusted-content
+					bound)
 				</td>
 			</tr>
 			<tr>

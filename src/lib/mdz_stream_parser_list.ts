@@ -10,6 +10,7 @@ import {
 	BACKTICK,
 	HYPHEN,
 	MAX_LIST_NUMBER_DIGITS,
+	MAX_NESTING_DEPTH,
 	MIN_CODEBLOCK_BACKTICKS,
 	NEWLINE,
 	NINE,
@@ -36,6 +37,8 @@ import {
 	emit,
 	extend_accumulated_end,
 	flush_text,
+	hold_line_start,
+	hold_marker,
 	offset,
 	push_stack_entry
 } from './mdz_stream_parser_state.ts';
@@ -233,6 +236,7 @@ const open_list_level = (
 	push_stack_entry(state, id, 'List', start);
 	open_list_item(state, marker);
 	state.list_levels.push({ indent, ordered: marker.ordered });
+	state.block_depth++;
 };
 
 /**
@@ -290,11 +294,12 @@ const continue_run = (
 /**
  * Try to start a list at a column-0 marker, after `try_hr` has rejected a `-` line. An empty marker
  * never starts one. A number other than 1 doesn't interrupt a paragraph, so a hard-wrapped line
- * that begins with `2024.` stays text.
+ * that begins with `2024.` stays text. At `MAX_NESTING_DEPTH` every marker does.
  *
  * @nodocs
  */
 export const try_list_start = (state: MdzStreamParserState, forced: boolean): TryResult => {
+	if (state.block_depth >= MAX_NESTING_DEPTH) return 'not_match';
 	const line_start = state.pos;
 	const marker = match_list_marker(state, line_start, forced);
 	if (marker === 'pending') return 'need_more';
@@ -321,6 +326,9 @@ export const try_list_start = (state: MdzStreamParserState, forced: boolean): Tr
  * - Any other line deeper than some marker starts a paragraph in that marker's item.
  * - Anything else ends the list, and the main loop handles the line.
  *
+ * At `MAX_NESTING_DEPTH` a line that would open a nested list or a quote starts a paragraph, with
+ * the marker or the `>` as text.
+ *
  * Two kinds of marker are treated as ordinary text. One is a deeper number other than 1 while a run
  * is open, as in `try_list_start`. The other is an empty marker, unless its indent and type match
  * an open level exactly.
@@ -340,7 +348,10 @@ export const process_list_line = (
 	while (j < buffer.length && is_line_whitespace(buffer.charCodeAt(j))) {
 		j++;
 	}
-	if (j >= buffer.length && !forced) return false; // unresolved line — hold
+	if (j >= buffer.length && !forced) {
+		hold_line_start(state);
+		return false; // unresolved line — hold
+	}
 
 	if (j >= buffer.length || buffer.charCodeAt(j) === NEWLINE) {
 		// blank line (or blank to EOF): the current run is over either way
@@ -360,7 +371,10 @@ export const process_list_line = (
 	const deepest = state.list_levels[state.list_levels.length - 1]!;
 
 	const marker = match_list_marker(state, j, forced);
-	if (marker === 'pending') return false;
+	if (marker === 'pending') {
+		hold_marker(state);
+		return false;
+	}
 
 	if (marker !== null && !marker.empty) {
 		if (indent > deepest.indent) {
@@ -371,6 +385,14 @@ export const process_list_line = (
 				return continue_run(state, nl_pos, j);
 			}
 			close_list_run(state);
+			if (state.block_depth >= MAX_NESTING_DEPTH) {
+				// past the nesting cap the marker is text in a new Paragraph block child,
+				// which opens lazily at the first emit (`ensure_paragraph`)
+				state.pos = j;
+				state.column = indent;
+				state.prev_char = NEWLINE;
+				return true;
+			}
 			open_list_level(state, indent, marker);
 		} else {
 			// dedent snaps to the nearest surviving level
@@ -470,10 +492,15 @@ export const process_list_line = (
 		const target_idx = list_continuation_target(state, indent);
 		if (target_idx !== -1) {
 			const prefix = mdz_match_blockquote_prefix(buffer, j, forced);
-			if (prefix === 'pending') return false;
 			if (prefix !== null) {
-				const has_content = mdz_blockquote_line_has_content(buffer, prefix.content_start, forced);
-				if (has_content === 'pending') return false;
+				const has_content =
+					prefix === 'pending'
+						? prefix
+						: mdz_blockquote_line_has_content(buffer, prefix.content_start, forced);
+				if (has_content === 'pending') {
+					hold_line_start(state);
+					return false;
+				}
 				if (has_content) {
 					close_list_run(state);
 					while (state.list_levels.length - 1 > target_idx) {
@@ -482,7 +509,8 @@ export const process_list_line = (
 					state.pos = j;
 					state.column = indent;
 					state.prev_char = NEWLINE;
-					return 'blockquote';
+					// at the cap the `>` is text, the first of a paragraph in the item
+					return state.block_depth < MAX_NESTING_DEPTH ? 'blockquote' : true;
 				}
 			}
 		}

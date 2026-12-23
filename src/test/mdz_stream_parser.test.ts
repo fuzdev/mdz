@@ -1115,6 +1115,56 @@ describe('MdzStreamParser blockquote streaming', () => {
 	});
 });
 
+describe('MdzStreamParser held line starts', () => {
+	/** Every string of `length` characters from the ones that matter to a held line start. */
+	const line_starts = (length: number): Array<string> => {
+		let strings = [''];
+		for (let i = 0; i < length; i++) {
+			strings = strings.flatMap((s) => ['>', ' ', '\t', '\n', 'a'].map((c) => s + c));
+		}
+		return strings;
+	};
+
+	// a chunk that decides a held line must be acted on at once, however the input before
+	// it arrived, so a fresh parser given the same input in one feed is the reference
+	test.each([
+		['', 1],
+		['a\n', 1],
+		['> a\n', 1],
+		['> a\n', 2],
+		// the heading closes as soon as the quote's next line is known
+		['> # a\n', 1],
+		['> # a\n', 2],
+		['> - a\n', 1],
+		['- a\n', 1],
+		['- a\n  > a\n', 1],
+		['- a\n  > a\n', 2],
+		['- a\n  | a |\n  | - |\n', 1],
+		['- ', 1],
+		['- a\n  - ', 1],
+		['# ', 1],
+		['---', 1]
+	])('nothing is held longer than in one feed: after %j, chunk=%i', (before, chunk) => {
+		for (const line_start of line_starts(4)) {
+			const input = before + line_start;
+			const parser = new MdzStreamParser();
+			const opcodes: Array<MdzOpcode> = [];
+			for (let i = 0; i < input.length; i += chunk) {
+				parser.feed(input.slice(i, i + chunk));
+				opcodes.push(...parser.take_opcodes());
+				const reference = new MdzStreamParser();
+				const fed = input.slice(0, i + chunk);
+				reference.feed(fed);
+				assert.deepEqual(
+					mdz_opcodes_to_nodes(opcodes),
+					mdz_opcodes_to_nodes(reference.take_opcodes()),
+					JSON.stringify(fed)
+				);
+			}
+		}
+	});
+});
+
 describe('MdzStreamParser fixture comparison', () => {
 	test('all fixtures match (one-shot feed)', () => {
 		for (const fixture of fixtures) {

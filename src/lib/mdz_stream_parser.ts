@@ -35,6 +35,7 @@ import {
 	NEWLINE,
 	HYPHEN,
 	HASH,
+	MAX_NESTING_DEPTH,
 	PIPE,
 	LEFT_ANGLE,
 	RIGHT_ANGLE,
@@ -66,9 +67,12 @@ import {
 	close_paragraph,
 	create_state,
 	emit,
+	extend_line_start_hold,
 	find_open,
 	flush_text,
 	handle_paragraph_break,
+	hold_line_start,
+	hold_marker,
 	offset,
 	pop_stack_entry,
 	push_stack_entry,
@@ -125,7 +129,7 @@ import { consume_delimiter_as_text, consume_text_run } from './mdz_stream_parser
  * - Spans and links after a backtick with no closer on its line.
  * - Code that holds the delimiter of an unclosed span before it, in some chunkings.
  * - A `[text](url)` link or a tag that is still held when the input ends, as in `| [x](/u) |`.
- * - Links and tags after `MAX_INLINE_NESTING_DEPTH` unclosed tags.
+ * - Links and tags after enough unclosed tags or `[` to reach `MAX_NESTING_DEPTH`.
  * - A paragraph of only blank inline code. It's dropped when the code arrives whole.
  */
 export class MdzStreamParser {
@@ -165,6 +169,8 @@ export class MdzStreamParser {
 
 /** Feed a chunk to a parser state — the body of `MdzStreamParser#feed`. */
 const feed_state = (state: MdzStreamParserState, chunk: string): void => {
+	if (extend_line_start_hold(state, chunk)) return;
+	state.line_start_hold = null;
 	state.buffer += chunk;
 	process_loop(state, false);
 	// flush any accumulated text so the renderer shows it immediately
@@ -230,7 +236,7 @@ const open_blockquote = (state: MdzStreamParserState, item_indent: number): void
 	const start = offset(state);
 	emit(state, { type: 'open', id, node_type: 'Blockquote', start });
 	push_stack_entry(state, id, 'Blockquote', start);
-	const inner = create_state();
+	const inner = create_state(state.block_depth + 1);
 	inner.next_id = state.next_id;
 	const strip = state.pos + mdz_blockquote_strip_width(state.buffer, state.pos);
 	state.blockquote = {
@@ -327,14 +333,20 @@ const finish_blockquote = (state: MdzStreamParserState): void => {
 
 /**
  * Tries to open a blockquote at a column-0 `>`, which interrupts an open paragraph. The line needs
- * content after the prefix, so a bare `>` never opens one.
+ * content after the prefix, so a bare `>` never opens one. At `MAX_NESTING_DEPTH` none does.
  */
 const try_blockquote_start = (state: MdzStreamParserState, forced: boolean): TryResult => {
+	if (state.block_depth >= MAX_NESTING_DEPTH) return 'not_match';
 	const prefix = mdz_match_blockquote_prefix(state.buffer, state.pos, forced);
-	if (prefix === 'pending') return 'need_more';
 	if (prefix === null) return 'not_match';
-	const has_content = mdz_blockquote_line_has_content(state.buffer, prefix.content_start, forced);
-	if (has_content === 'pending') return 'need_more';
+	const has_content =
+		prefix === 'pending'
+			? prefix
+			: mdz_blockquote_line_has_content(state.buffer, prefix.content_start, forced);
+	if (has_content === 'pending') {
+		hold_line_start(state);
+		return 'need_more';
+	}
 	if (!has_content) return 'not_match';
 	flush_text(state);
 	close_paragraph(state);
@@ -373,7 +385,11 @@ const process_blockquote = (state: MdzStreamParserState, forced: boolean): boole
 			first++;
 		}
 	}
-	if (first >= buffer.length && !forced) return false; // unresolved line — hold
+	if (first >= buffer.length && !forced) {
+		// unresolved line — hold. In an item more indent keeps it so, at column 0 it doesn't
+		if (blockquote.item_indent >= 0) hold_line_start(state);
+		return false;
+	}
 	const indent = first - line_start;
 	if (
 		first < buffer.length &&
@@ -381,7 +397,16 @@ const process_blockquote = (state: MdzStreamParserState, forced: boolean): boole
 		(blockquote.item_indent < 0 ? indent === 0 : indent > blockquote.item_indent)
 	) {
 		const prefix = mdz_match_blockquote_prefix(buffer, first, forced);
-		if (prefix === 'pending') return false;
+		if (prefix === 'pending') {
+			// a space after the one that can end a prefix decides it, unlike more of the
+			// whitespace that began with a tab
+			const last = buffer.charCodeAt(buffer.length - 1);
+			const in_blank =
+				is_line_whitespace(last) &&
+				!(last === SPACE && buffer.charCodeAt(buffer.length - 2) === RIGHT_ANGLE);
+			hold_line_start(state, !in_blank);
+			return false;
+		}
 		if (prefix !== null) {
 			// the quote continues: feed the held newline, then resume past the
 			// stripped prefix level (a bare prefix line contributes only its
@@ -444,6 +469,7 @@ const skip_blank_region = (state: MdzStreamParserState, forced: boolean): boolea
 				state.pos = i;
 				return true;
 			}
+			hold_line_start(state);
 			return false; // partial line — need more input to classify it
 		}
 		if (state.buffer.charCodeAt(i) !== NEWLINE) {
@@ -524,7 +550,8 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 			}
 			// inside an open list, every line classifies through the list line
 			// classifier (continuation / marker / blank containment / list end);
-			// a deeper quote-opener line signals back so the quote opens here
+			// a deeper quote-opener line signals back so the quote opens here,
+			// or past the nesting cap its `>` opens a paragraph as text
 			if (state.list_levels.length > 0) {
 				const r = process_list_line(state, forced);
 				if (r === 'blockquote') {
@@ -541,6 +568,7 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 			}
 			if (after >= state.buffer.length && !forced) {
 				// hold trailing `\n` + whitespace — could become a blank line
+				hold_line_start(state);
 				return;
 			}
 			if (after < state.buffer.length && state.buffer.charCodeAt(after) === NEWLINE) {
@@ -561,15 +589,24 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 			if (char_code === HASH) {
 				const r = try_heading(state);
 				if (r === 'consumed') continue;
-				if (!forced && r === 'need_more') return;
+				if (!forced && r === 'need_more') {
+					hold_marker(state);
+					return;
+				}
 			} else if (char_code === HYPHEN) {
 				const r = try_hr(state, forced);
 				if (r === 'consumed') continue;
-				if (!forced && r === 'need_more') return;
+				if (!forced && r === 'need_more') {
+					hold_marker(state);
+					return;
+				}
 				// not an HR — could start an unordered list
 				const lr = try_list_start(state, forced);
 				if (lr === 'consumed') continue;
-				if (!forced && lr === 'need_more') return;
+				if (!forced && lr === 'need_more') {
+					hold_marker(state);
+					return;
+				}
 			} else if (char_code === BACKTICK) {
 				const r = try_codeblock_open(state);
 				if (r === 'consumed') continue;
@@ -577,7 +614,10 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 			} else if (char_code >= ZERO && char_code <= NINE) {
 				const r = try_list_start(state, forced);
 				if (r === 'consumed') continue;
-				if (!forced && r === 'need_more') return;
+				if (!forced && r === 'need_more') {
+					hold_marker(state);
+					return;
+				}
 			} else if (char_code === RIGHT_ANGLE) {
 				const r = try_blockquote_start(state, forced);
 				if (r === 'consumed') continue;

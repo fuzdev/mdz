@@ -36,9 +36,12 @@ export class MdzTableCellParser {
 	#lexer: MdzLexer;
 	#parser: MdzTokenParser = new MdzTokenParser([]);
 
-	/** @param text - the buffer holding the first row */
-	constructor(text: string) {
-		this.#lexer = new MdzLexer(text);
+	/**
+	 * @param text - the buffer holding the first row
+	 * @param depth - how much of `MAX_NESTING_DEPTH` is used around the table
+	 */
+	constructor(text: string, depth: number) {
+		this.#lexer = new MdzLexer(text, depth);
 	}
 
 	/**
