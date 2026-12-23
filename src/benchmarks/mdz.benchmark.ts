@@ -151,7 +151,7 @@ const comparison = benchmark_baseline_compare(bench.results(), await baseline_lo
 	// can't resolve sub-~2× effects on this hardware — a zero-change re-run has
 	// flagged most tasks as "regressions" (thermal/scheduler drift, invisible to
 	// the within-run `noise_warning`). The real signal is within-run scaling /
-	// same-run ratios (see perf.md "Measurement robustness"); this threshold
+	// same-run ratios; this threshold
 	// just filters the noisiest local rows.
 	regression_threshold: 1.1,
 	staleness_warning_days: 30

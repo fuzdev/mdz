@@ -273,7 +273,7 @@ Functions with Array<string>, Promise<void>, and Map<string, number> in prose.
 		// mdz's TSDoc/API-docs shipping workload: many short `` `identifier` ``
 		// spans per line across many lines. The rest of the corpus has no
 		// backtick-dense input, yet the streaming `try_code` memoized dual-search
-		// is tuned for exactly this case (see perf.md's Shipped try_code finding).
+		// is tuned for exactly this case.
 		content: Array.from(
 			{ length: 400 },
 			(_, i) =>
@@ -303,7 +303,7 @@ Functions with Array<string>, Promise<void>, and Map<string, number> in prose.
 		// a bounded tail) and the streaming parser caps via `open_link_tag_depth`.
 		// Tracks the cap path's throughput — the tag half carries a larger
 		// revert-rescan constant than the bracket half (successful inner tags are
-		// re-tokenized on each outer revert; see perf.md lead #13). Each unit
+		// re-tokenized on each outer revert). Each unit
 		// nests ~2× the cap, so every feed strategy exercises both suppression
 		// and the bounded reverts (cap correctness itself is in
 		// `mdz_nesting_cap.test.ts`).

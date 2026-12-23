@@ -257,7 +257,7 @@ describe('mdz parser parity', () => {
 	});
 
 	describe('lists', () => {
-		// the design matrix from TODO_MDZ_LISTS_QUOTES: flat lists, nesting and
+		// the design matrix for lists: flat lists, nesting and
 		// dedent snap, the uniform ordered interrupt guard, blank-line
 		// containment, empty items, in-item fences (closed and unclosed —
 		// raw mode is absolute), marker-line inline-only content, tab indents,
@@ -331,7 +331,7 @@ describe('mdz parser parity', () => {
 	});
 
 	describe('blockquotes', () => {
-		// the design matrix from TODO_MDZ_LISTS_QUOTES's blockquotes section:
+		// the design matrix for blockquotes:
 		// prefix forms (tight/spaced runs, required space, the `> >x` backtrack,
 		// bare prefixes), blank-ends-quote vs in-quote blank lines, no lazy
 		// continuation at any depth, nesting deepen/dedent, the mini-document

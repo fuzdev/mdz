@@ -119,8 +119,8 @@ describe.skipIf(!mode)('render benchmarks', () => {
 				// Informational only (nothing gates CI on it). Cross-run absolute
 				// compare can't resolve sub-~2× effects on this hardware — a zero-change
 				// re-run has flagged most tasks as "regressions". The real signal is
-				// within-run scaling / same-run ratios (see perf.md "Measurement
-				// robustness"); this threshold just filters the noisiest local rows.
+				// within-run scaling / same-run ratios; this threshold just filters the
+				// noisiest local rows.
 				regression_threshold: 1.1,
 				staleness_warning_days: 30
 			}
