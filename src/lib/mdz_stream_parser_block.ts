@@ -28,7 +28,8 @@ import {
 } from './mdz_stream_parser_state.ts';
 
 /**
- * Try to parse a heading at column 0.
+ * Try to open a heading at column 0, which interrupts an open paragraph. Its text is left for the
+ * main loop.
  *
  * @nodocs
  */
@@ -90,7 +91,8 @@ export const try_heading = (state: MdzStreamParserState): TryResult => {
 };
 
 /**
- * Try to parse a horizontal rule at column 0. Holds until the line ends.
+ * Try to parse a horizontal rule at column 0, which interrupts an open paragraph. Holds until three
+ * chars are in the buffer, and after `---` until the line ends or has other text.
  *
  * @nodocs
  */
@@ -129,10 +131,7 @@ export const try_hr = (state: MdzStreamParserState, forced = false): TryResult =
 		start: offset(state, start),
 		end: offset(state, i)
 	});
-	// `i` sits at the line's newline, or at the buffer end — in forced mode
-	// always the buffer end (a newline would have resolved this line during
-	// `feed`, so a forced HR is only ever the document's final line). Trailing
-	// newline and blank lines absorb at the process-loop top.
+	// at the line's newline, or the end of the buffer
 	state.pos = i;
 	state.skip_blank_lines = true;
 	state.column = 0;
@@ -227,8 +226,8 @@ export const emit_codeblock_text = (
 };
 
 /**
- * Process the rest of a code block once the input has ended. When a closer is found it closes the
- * block. Otherwise everything left is content, and `close_codeblock_at_eof` closes it.
+ * Process the rest of a top-level code block once the input has ended. When a closer is found it
+ * closes the block. Otherwise everything left is content, and `close_codeblock_at_eof` closes it.
  *
  * @nodocs
  */
@@ -250,11 +249,7 @@ export const process_codeblock_forced = (state: MdzStreamParserState): void => {
 					emit_codeblock_text(state, cb, content, start);
 				}
 
-				// the closer here is always EOF-terminated (`fence_match` is the
-				// buffer end): a newline-terminated closer resolves during `feed`,
-				// whose hold retains at most a trailing newline plus a partial
-				// fence line. So — like the non-forced path's `fence_match - 1` —
-				// the close `end` excludes any line terminator
+				// no newline to leave out of `end`: a closer that has one was handled during `feed`
 				emit(state, { type: 'close', id: cb.id, end: offset(state, fence_match) });
 				state.pos = fence_match;
 				state.codeblock = null;
@@ -271,8 +266,7 @@ export const process_codeblock_forced = (state: MdzStreamParserState): void => {
 		state.pos++;
 	}
 
-	// no closing fence — dump the rest as codeblock content; caller's
-	// `close_codeblock_at_eof` then closes the codeblock at EOF
+	// no closing fence
 	const remaining = state.buffer.slice(start, state.pos);
 	if (remaining.length > 0) {
 		emit_codeblock_text(state, cb, remaining, start);
@@ -315,7 +309,6 @@ export const process_codeblock = (state: MdzStreamParserState): boolean => {
 				state.codeblock = null;
 				state.column = 0;
 				state.prev_char = NEWLINE;
-				// trailing newlines and blank lines absorb at the process-loop top
 				state.skip_blank_lines = true;
 				return true;
 			}
@@ -331,14 +324,11 @@ export const process_codeblock = (state: MdzStreamParserState): boolean => {
 		state.pos++;
 	}
 
-	// buffer exhausted or broke for potential fence — emit content so far, hold trailing data.
-	// Hold trailing \n (could be before a closing fence in next chunk), and also hold
-	// \n + backticks when we broke mid-fence-check (the \n precedes the backticks and
-	// would be stripped by fence close, so must not be emitted as content yet).
+	// hold a trailing newline, which isn't content if a closer follows, and what may be that closer
 	let emit_end = state.pos;
 	if (emit_end > start && state.buffer.charCodeAt(emit_end - 1) === NEWLINE) {
 		emit_end--;
-		state.pos = emit_end; // leave \n (+ any held backticks after it) in buffer
+		state.pos = emit_end;
 	}
 	const content = state.buffer.slice(start, emit_end);
 	if (content.length > 0) {

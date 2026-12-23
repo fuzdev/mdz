@@ -50,8 +50,7 @@ import { mdz_debug_work } from './mdz_debug_work.ts';
 /** @nodocs */
 export const try_link_open = (state: MdzStreamParserState): boolean => {
 	// nesting-depth cap: too deep to open — render `[` literal, matching the
-	// sync lexer's `#tokenize_markdown_link` cap (keeps the two parsers agreeing
-	// on where deep `[` stops nesting)
+	// sync lexer's `#tokenize_markdown_link` cap
 	if (state.block_depth + state.open_link_tag_depth >= MAX_NESTING_DEPTH) {
 		consume_delimiter_as_text(state, '[');
 		return true;
@@ -109,11 +108,7 @@ export const try_complete_link = (state: MdzStreamParserState, link_stack_idx: n
 		return true;
 	}
 
-	// found ]( — find the reference's terminator: `)` completes, a space or
-	// newline aborts. Memoized searches (see `buffer_index_of`) — a link whose
-	// URL arrives incrementally re-enters here on every feed with `pos` still
-	// at the `]`, and a raw scan would re-cover the growing reference each
-	// time, going quadratic on long streamed URLs.
+	// found ]( — `)` ends the reference, and a space or newline before it aborts
 	const ref_start = bracket_pos + 2;
 	const close_pos = buffer_index_of(state, ')', ref_start);
 	const space_pos = buffer_index_of(state, ' ', ref_start);
@@ -217,10 +212,7 @@ export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 	// This widens the held-tag-open rescan surface (the TODO above) with the
 	// attribute/value text — still line-bounded, since a newline anywhere aborts
 	// the whole tag (`not_match`). Every buffer-end point holds (`need_more`) so
-	// the same tree is produced regardless of where feeds split. The quoted-value
-	// terminator search reuses `buffer_index_of` (memoized, append-aware) so a
-	// long streamed value doesn't rescan quadratically across held retries,
-	// matching `try_complete_link`.
+	// the same tree is produced regardless of where feeds split.
 	const attributes: Array<MdzAttribute> = [];
 	const seen = new Set<string>();
 	for (;;) {
@@ -261,10 +253,9 @@ export const try_tag_open = (state: MdzStreamParserState): TryResult => {
 			if (quote_code !== DOUBLE_QUOTE && quote_code !== APOSTROPHE) return 'not_match';
 			i++; // consume opening quote
 			const value_start = i;
-			// find the matching quote and the next newline via the memoized,
-			// append-aware search; a `>` inside the value is content, consumed
-			// atomically here so a `</Name>`-shaped substring never reaches
-			// `try_close_tag`
+			// find the matching quote and the next newline; a `>` inside the value is
+			// content, consumed atomically here so a `</Name>`-shaped substring never
+			// reaches `try_close_tag`
 			const quote_str = quote_code === DOUBLE_QUOTE ? '"' : "'";
 			const q = buffer_index_of(state, quote_str, value_start);
 			const n = buffer_index_of(state, '\n', value_start);
@@ -349,8 +340,8 @@ export const try_close_tag = (state: MdzStreamParserState): TryResult => {
 	const name = state.buffer.slice(name_start, i);
 	i++; // past >
 
-	// skip walking the stack when no tag of this name is open (the walk is bounded
-	// by `MAX_NESTING_DEPTH`)
+	// skip walking the stack when no tag of this name is open (`MAX_NESTING_DEPTH` keeps the walk
+	// short)
 	if (!state.open_tag_counts?.get(name)) return 'not_match';
 
 	// find matching open tag on stack

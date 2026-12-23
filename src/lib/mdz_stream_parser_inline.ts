@@ -96,7 +96,7 @@ const has_run_boundary_between = (
 		while (j < buffer.length && is_line_whitespace(buffer.charCodeAt(j))) {
 			j++;
 		}
-		if (j >= buffer.length) return false; // unresolved line (only reachable while streaming)
+		if (j >= buffer.length) return false; // unreachable: the delimiter at `to` stops the scan
 		if (buffer.charCodeAt(j) === NEWLINE) return true; // blank line ends the run
 		if (j - line_start <= deepest_indent) return true; // sibling, dedent, or list end
 		const marker = match_list_marker(state, j, forced);
@@ -164,8 +164,6 @@ export const try_double_delimiter = (
 	node_type: 'Bold' | 'Strikethrough',
 	forced = false
 ): boolean => {
-	// we know we're at the doubled delimiter (the caller checked both chars)
-	// and there's no matching open container
 	const can_open = can_open_delimiter(state, delimiter, forced);
 	if (can_open === null) return false; // hold for the char after the delimiter
 	if (!can_open) {
@@ -268,7 +266,8 @@ export const close_delimiter = (state: MdzStreamParserState, stack_idx: number):
 /**
  * Check the first possible closer of the emphasis delimiter at `pos`.
  *
- * - `'confirmed'`: it can close a span
+ * - `'confirmed'`: it can close a span. One at the end of the buffer counts, though the next char
+ *   could still block it
  * - `'rejected'`: a char beside it blocks it, and the opener is text, since only the first closer
  *   counts
  * - `'pending'`: the buffer has none, or the inline run ends before it
@@ -301,8 +300,7 @@ export const scan_closer_boundary = (
 			? 'rejected'
 			: 'confirmed';
 	}
-	// closer at end of buffer — treat as confirmed, consistent with
-	// check_close_boundary which also assumes a boundary at buffer end
+	// closer at the end of the buffer, as in `check_close_boundary`
 	return 'confirmed';
 };
 
@@ -316,10 +314,7 @@ export const try_code = (state: MdzStreamParserState, forced = false): boolean =
 	// compute search boundary: don't scan past open formatting delimiters
 	const search_limit = code_search_limit(state, search_start);
 
-	// find the first closing backtick or newline (memoized — a candidate that
-	// holds under open formatting re-enters here on every feed, and a raw scan
-	// would re-cover the same growing region each time, going quadratic on a
-	// single long line)
+	// find the first closing backtick or newline
 	const close_pos = buffer_index_of(state, '`', search_start);
 	const newline_pos = buffer_index_of(state, '\n', search_start);
 	const terminator =
@@ -356,12 +351,8 @@ export const try_code = (state: MdzStreamParserState, forced = false): boolean =
 		return true;
 	}
 
-	// hit search limit (open formatting delimiter boundary) — treat backtick as
-	// text. This is the documented divergence of code after an unclosed span: when the
-	// bounding frame is a wrongly-optimistic span (its failed closer not yet
-	// processed), the one-shot parse rejects that span and scans unbounded —
-	// see the `MdzStreamParser` TSDoc and the parity suite's expected-divergence
-	// battery
+	// the closer of an open span or tag comes first, so the backtick is text. If that span later
+	// fails, `mdz_parse` can find code here (see `MdzStreamParser`)
 	if (search_limit < state.buffer.length) {
 		consume_delimiter_as_text(state, '`');
 		return true;

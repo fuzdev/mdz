@@ -57,7 +57,7 @@ export interface MdzStreamListMarker {
 	start: number;
 	/** Index just past the marker chars (`-` or `N.`), before the space. */
 	marker_end: number;
-	/** Index just past the marker space — the inline run's content. */
+	/** Index just past the marker space. Equals `marker_end` when `empty`. */
 	content_start: number;
 	empty: boolean;
 }
@@ -294,7 +294,7 @@ const continue_run = (
 /**
  * Try to start a list at a column-0 marker, after `try_hr` has rejected a `-` line. An empty marker
  * never starts one. A number other than 1 doesn't interrupt a paragraph, so a hard-wrapped line
- * that begins with `2024.` stays text. At `MAX_NESTING_DEPTH` every marker does.
+ * that begins with `2024.` stays text. At `MAX_NESTING_DEPTH` every marker stays text.
  *
  * @nodocs
  */
@@ -378,16 +378,13 @@ export const process_list_line = (
 
 	if (marker !== null && !marker.empty) {
 		if (indent > deepest.indent) {
-			// deeper marker nests — except a non-`1.` ordered marker against a
-			// current run, which is hard-wrapped continuation text (the `2024.`
-			// guard, applied uniformly to item runs)
+			// hard-wrapped text
 			if (run_current && marker.ordered && marker.number !== 1) {
 				return continue_run(state, nl_pos, j);
 			}
 			close_list_run(state);
 			if (state.block_depth >= MAX_NESTING_DEPTH) {
-				// past the nesting cap the marker is text in a new Paragraph block child,
-				// which opens lazily at the first emit (`ensure_paragraph`)
+				// at the cap the marker is text
 				state.pos = j;
 				state.column = indent;
 				state.prev_char = NEWLINE;
@@ -418,9 +415,7 @@ export const process_list_line = (
 	}
 
 	if (marker !== null && marker.empty) {
-		// empty item: only at an indent exactly matching an open level of the
-		// same marker type — anything else degrades below (manual loop like
-		// `list_continuation_target` — no per-line closure allocation)
+		// a manual loop, to allocate no closure per line
 		let level_idx = -1;
 		for (let li = 0; li < state.list_levels.length; li++) {
 			const l = state.list_levels[li]!;
@@ -449,8 +444,7 @@ export const process_list_line = (
 		}
 	}
 
-	// a deeper fence opener line becomes a code block child of the item it
-	// would otherwise continue
+	// a fence
 	if (indent > 0 && buffer.charCodeAt(j) === BACKTICK) {
 		const target_idx = list_continuation_target(state, indent);
 		if (target_idx !== -1) {
@@ -486,8 +480,7 @@ export const process_list_line = (
 		}
 	}
 
-	// a deeper quote opener line (prefix with content) becomes a blockquote
-	// child of the item it would otherwise continue — the fence precedent
+	// a quote
 	if (indent > 0 && buffer.charCodeAt(j) === RIGHT_ANGLE) {
 		const target_idx = list_continuation_target(state, indent);
 		if (target_idx !== -1) {
@@ -509,16 +502,13 @@ export const process_list_line = (
 					state.pos = j;
 					state.column = indent;
 					state.prev_char = NEWLINE;
-					// at the cap the `>` is text, the first of a paragraph in the item
 					return state.block_depth < MAX_NESTING_DEPTH ? 'blockquote' : true;
 				}
 			}
 		}
 	}
 
-	// a deeper pipe-row line whose next line is a delimiter becomes a table
-	// child of the item it would otherwise continue (the fence/quote precedent,
-	// a two-line lookahead held until the delimiter line arrives)
+	// a table
 	if (indent > 0 && buffer.charCodeAt(j) === PIPE) {
 		const target_idx = list_continuation_target(state, indent);
 		if (target_idx !== -1) {
@@ -541,8 +531,6 @@ export const process_list_line = (
 		return continue_run(state, nl_pos, j);
 	}
 
-	// the run (if any) is over: a deeper line opens a new Paragraph block
-	// child of the item it attaches to; anything else ends the list
 	close_list_run(state);
 	const target_idx = indent > 0 ? list_continuation_target(state, indent) : -1;
 	if (target_idx !== -1) {
@@ -556,8 +544,7 @@ export const process_list_line = (
 		return true;
 	}
 
-	// nothing list-shaped — the list ends; the main loop re-dispatches this
-	// line (paragraph, heading, HR, fence, or a fresh list)
+	// the list ends
 	close_all_list_levels(state);
 	state.pos = line_start;
 	state.column = 0;

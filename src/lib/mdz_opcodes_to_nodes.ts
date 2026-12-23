@@ -161,11 +161,7 @@ export const mdz_opcodes_to_nodes = (opcodes: Array<MdzOpcode>): Array<MdzNode> 
 			}
 
 			case 'revert': {
-				// find and remove the reverted node's frame from the stack.
-				// fast path: most reverts are top-down (revert_above, via
-				// close_paragraph/close_heading); a failed-closer revert
-				// (revert_failed_close) targets a mid-stack frame,
-				// dissolving it while the frames above stay open.
+				// fast path: only `revert_failed_close` can drop a frame that isn't the innermost
 				let reverted: StackFrame | null = null;
 				let reverted_idx = -1;
 				if (stack.length > 0 && stack[stack.length - 1]!.id === op.id) {
@@ -187,9 +183,6 @@ export const mdz_opcodes_to_nodes = (opcodes: Array<MdzOpcode>): Array<MdzNode> 
 				if (!reverted) break;
 
 				if (op.replacement_text) {
-					// the frame dissolves — its children already sit in the buffer
-					// and now belong to the parent; only the replacement delimiter
-					// text needs to materialize at the frame's open position.
 					insert_replacement(children, stack, reverted_idx, reverted.children_start, op);
 				}
 				break;
@@ -252,7 +245,7 @@ export const mdz_opcodes_to_nodes = (opcodes: Array<MdzOpcode>): Array<MdzNode> 
 /**
  * Inserts a reverted frame's replacement text at `at`, which was the frame's `children_start`. It
  * merges into the text node before it, or else into the frame's first child when that is text. Only
- * when neither works does it add a node, which shifts the buffer.
+ * when neither works does it add a node.
  *
  * The first child is used only when the reverted frame was the innermost. Otherwise the node at
  * `at` may belong to a frame that's still open.
@@ -403,7 +396,8 @@ const build_node = (frame: StackFrame, frame_children: Array<MdzNode>): MdzNode 
 
 		case 'ListItem': {
 			const children = mdz_merge_adjacent_text(frame_children);
-			// childless means an empty item — its close carried the marker end
+			// a childless item is an empty one. Its close carries the marker end, unless a
+			// paragraph in it was discarded
 			const end = children.length > 0 ? children[children.length - 1]!.end : frame.end!;
 			if (frame.number !== undefined) {
 				return { type: 'ListItem', number: frame.number, children, start: frame.start, end };
@@ -412,8 +406,7 @@ const build_node = (frame: StackFrame, frame_children: Array<MdzNode>): MdzNode 
 		}
 
 		case 'Blockquote': {
-			// block children only — `end` derives from the last one, matching the
-			// sync token parser (the close offset is cosmetic)
+			// `end` derives from the last child. The close offset is used only for a quote with none
 			const end =
 				frame_children.length > 0 ? frame_children[frame_children.length - 1]!.end : frame.end!;
 			return { type: 'Blockquote', children: frame_children, start: frame.start, end };

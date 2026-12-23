@@ -160,10 +160,6 @@ export class MdzStreamParser {
 }
 
 // -- Drive functions --
-// The bodies of `feed`/`finish` as free functions over the state, so the
-// blockquote machinery can drive its nested inner parser through the same
-// code paths (nested parsing is recursive, which keeps these and
-// `process_loop` in one module).
 
 /** Feed a chunk to a parser state — the body of `MdzStreamParser#feed`. */
 const feed_state = (state: MdzStreamParserState, chunk: string): void => {
@@ -183,42 +179,28 @@ const feed_state = (state: MdzStreamParserState, chunk: string): void => {
 
 /** Resolve all pending state at end of input — the body of `MdzStreamParser#finish`. */
 const finish_state = (state: MdzStreamParserState): void => {
-	// process any remaining buffer — `forced=true` treats ambiguous trailing
-	// bytes as concrete content rather than waiting for more input
 	if (state.buffer.length > 0) {
 		process_loop(state, true);
 	}
-	// close an open table, top-level or in an item: a table that runs to the
-	// end of the input is still open here
 	if (state.table) {
 		close_table(state);
 	}
-	// close an open blockquote — finishes its nested inner document (an
-	// unclosed fence inside ends at the quote's EOF, which is this) and
-	// cascades recursively through deeper quotes
 	if (state.blockquote) {
 		finish_blockquote(state);
 	}
-	// finalize pending URL if any (text-first auto-links)
 	if (state.pending_url !== null) {
 		flush_text(state);
 		complete_pending_url(state);
 	}
 	flush_text(state);
-	// close heading if open — internally reverts its inner optimistic stack
 	if (state.in_heading) {
 		close_heading(state);
 	}
-	// close paragraph if open (a top-level paragraph or a list item's
-	// Paragraph block child) — internally trims trailing \n, reverts its
-	// inner optimistic stack, then pops
+	// a top-level paragraph, or one in a list item
 	close_paragraph(state);
-	// close codeblock if open — raw mode is absolute, so an unclosed fence
-	// consumed to EOF and gets a plain close (top-level trims trailing \n)
 	if (state.codeblock) {
 		close_codeblock_at_eof(state);
 	}
-	// EOF ends any open list: seal the item run, close items and lists
 	close_all_list_levels(state);
 };
 
@@ -259,8 +241,8 @@ const feed_blockquote_inner = (state: MdzStreamParserState, chunk: string): void
 };
 
 /**
- * Remap an inner-document `[start, end)` range to source offsets, the end
- * end-exclusive (`mdz_remap_segments_end`) — an empty range stays empty.
+ * Maps the range of `op` from the inner document to the outer one, in place. An empty range stays
+ * empty.
  */
 const remap_range = (
 	segments: Array<{ inner_start: number; source_start: number }>,
@@ -401,8 +383,8 @@ const process_blockquote = (state: MdzStreamParserState, forced: boolean): boole
 	) {
 		const prefix = mdz_match_blockquote_prefix(buffer, first, forced);
 		if (prefix === 'pending') {
-			// a space after the one that can end a prefix decides it, unlike more of the
-			// whitespace that began with a tab
+			// after `> `, more whitespace ends the prefix, which decides it. After a `>` and a
+			// tab, it decides nothing
 			const last = buffer.charCodeAt(buffer.length - 1);
 			const in_blank =
 				is_line_whitespace(last) &&
@@ -551,10 +533,7 @@ const process_loop = (state: MdzStreamParserState, forced: boolean): void => {
 				state.prev_char = NEWLINE;
 				continue;
 			}
-			// inside an open list, every line classifies through the list line
-			// classifier (continuation / marker / blank containment / list end);
-			// a deeper quote-opener line signals back so the quote opens here,
-			// or past the nesting cap its `>` opens a paragraph as text
+			// inside an open list, `process_list_line` decides each line
 			if (state.list_levels.length > 0) {
 				const r = process_list_line(state, forced);
 				if (r === 'blockquote') {
