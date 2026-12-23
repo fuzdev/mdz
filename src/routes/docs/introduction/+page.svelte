@@ -73,7 +73,9 @@
 		<p>
 			For more see the docs ahead and the <a href="https://github.com/fuzdev/mdz">repo</a>.
 		</p>
-		<aside>⚠️ This project is pre-stable: breaking changes are expected. Feedback is welcome!</aside>
+		<aside>
+			⚠️ This project is pre-stable: breaking changes are expected. Feedback is welcome!
+		</aside>
 	</section>
 
 	<TomeSection>
