@@ -349,6 +349,9 @@ export class MdzLexer {
 	 */
 	#depth_capped: Set<number> = new Set();
 
+	/** The offsets of every `</name>` in the text by name, ascending, or `null` until one is sought. */
+	#closers: Map<string, Array<number>> | null = null;
+
 	/** @param depth - how much of `MAX_NESTING_DEPTH` is used around `text` */
 	constructor(text: string, depth: number = 0) {
 		this.#text = text;
@@ -369,13 +372,14 @@ export class MdzLexer {
 		this.#failed_link_starts.clear();
 		this.#failed_tag.clear();
 		this.#depth_capped.clear();
+		this.#closers = null;
 	}
 
 	/**
 	 * Memoized `String#indexOf` over the text. Without the memo, a needle that never occurs
 	 * again is searched to the end of the text on every attempt, which is quadratic on input
-	 * dense in unclosed candidates, like `Vec<String>`-style generics searching for
-	 * `</String>`. The streaming parser's twin is `memo_index_of`.
+	 * dense in unclosed candidates. The needles must be few, since each one's first search can
+	 * scan the whole text. The streaming parser's twin is `memo_index_of`.
 	 */
 	#index_of(needle: string, from: number): number {
 		const memo = this.#search_memo.get(needle);
@@ -394,6 +398,43 @@ export class MdzLexer {
 			memo.result = result;
 		}
 		return result;
+	}
+
+	/**
+	 * Finds the first `</name>` at or after `from`, or `-1`. One scan of the text serves every
+	 * name, where a search per name is quadratic on input dense in distinct unclosed tags, like
+	 * `Vec<String>`-style generics.
+	 */
+	#closer_index_of(name: string, from: number): number {
+		const offsets = (this.#closers ??= this.#index_closers()).get(name);
+		if (offsets === undefined) return -1;
+		let low = 0;
+		let high = offsets.length;
+		while (low < high) {
+			const middle = (low + high) >>> 1;
+			if (offsets[middle]! < from) low = middle + 1;
+			else high = middle;
+		}
+		return offsets[low] ?? -1;
+	}
+
+	#index_closers(): Map<string, Array<number>> {
+		const text = this.#text;
+		if (mdz_debug_work.enabled) mdz_debug_work.total += text.length;
+		const closers: Map<string, Array<number>> = new Map();
+		let start = text.indexOf('</');
+		while (start !== -1) {
+			let end = start + 2;
+			while (end < text.length && is_tag_name_char(text.charCodeAt(end))) end++;
+			if (text.charCodeAt(end) === RIGHT_ANGLE) {
+				const name = text.slice(start + 2, end);
+				const offsets = closers.get(name);
+				if (offsets === undefined) closers.set(name, [start]);
+				else offsets.push(start);
+			}
+			start = text.indexOf('</', end);
+		}
+		return closers;
 	}
 
 	tokenize(): Array<MdzToken> {
@@ -1864,7 +1905,7 @@ export class MdzLexer {
 		// every other bound points at something else.
 		const closing_tag = `</${tag_name}>`;
 		const search_limit = Math.min(this.#max_search_index, this.#text.length);
-		const closing_tag_pos = this.#index_of(closing_tag, this.#index);
+		const closing_tag_pos = this.#closer_index_of(tag_name, this.#index);
 		if (closing_tag_pos === -1 || closing_tag_pos > search_limit) {
 			this.#reject_tag(start, bound);
 			return;
@@ -1905,7 +1946,7 @@ export class MdzLexer {
 				});
 				return;
 			}
-			const next_close = this.#index_of(closing_tag, this.#index);
+			const next_close = this.#closer_index_of(tag_name, this.#index);
 			if (
 				next_close === -1 ||
 				next_close > Math.min(saved_max, this.#text.length) ||

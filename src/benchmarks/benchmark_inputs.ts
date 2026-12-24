@@ -231,8 +231,8 @@ Functions with Array<string>, Promise<void>, and Map<string, number> in prose.
 		name: 'large dense inline',
 		// Large doc dense in unclosed delimiter candidates — `<Tag>`-shaped
 		// generics searching for closing tags that never exist. Each failed
-		// search must not rescan to the end of the document (the `#index_of`
-		// memo), or parsing goes quadratic and large real-world docs hang.
+		// search must not rescan to the end of the document (the
+		// `#closer_index_of` index), or parsing goes quadratic and large real-world docs hang.
 		// The `~/dev` home paths used to be the other half of the pathology
 		// (single-`~` strikethrough scans); since strikethrough moved to GFM
 		// `~~`, a single `~` is literal with no scan at all, and the paths now

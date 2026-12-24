@@ -124,15 +124,24 @@ describe('parser scan work is sub-quadratic (deterministic)', () => {
 		);
 	});
 
-	test('streaming: mismatched tags', () => {
-		assert_subquadratic(
-			'mismatched tags',
-			[1000, 2000, 4000].map((n) =>
-				Array.from({ length: n }, (_, i) => `<a${i}>x</nomatch>`).join('')
-			),
-			(input) => stream_work(input, input.length + 1)
+	// each tag has its own name, so a search memoized by name doesn't help
+	const distinct_tags: Array<[label: string, to_tag: (i: number) => string, start?: string]> = [
+		['unclosed tags', (i) => `<a${i}>`],
+		['mismatched tags', (i) => `<a${i}>x</nomatch>`],
+		['closed tags', (i) => `<a${i}>x</a${i}>`],
+		['unclosed tags in table cells', (i) => `| <a${i}> | y |\n`, '| a | b |\n| - | - |\n']
+	];
+	for (const [label, to_tag, start = ''] of distinct_tags) {
+		const inputs = [1000, 2000, 4000].map(
+			(n) => start + Array.from({ length: n }, (_, i) => to_tag(i)).join('')
 		);
-	});
+		test(`sync: ${label}`, () => {
+			assert_subquadratic(label, inputs, sync_work);
+		});
+		test(`streaming: ${label}`, () => {
+			assert_subquadratic(label, inputs, (input) => stream_work(input, input.length + 1));
+		});
+	}
 
 	test('sync: many distinct attributes on one tag (attribute scan is linear)', () => {
 		// the counted scan work on an attribute-dense tag grows with input length,

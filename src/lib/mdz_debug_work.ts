@@ -2,7 +2,7 @@
  * Counts the characters that the parsers scan, for tests of how the work grows with the input.
  * Unlike a timing, the count depends only on the input and the algorithm.
  *
- * Only these scans are counted: the lexer's `#index_of`, the streaming parser's `memo_index_of`,
+ * Only these scans are counted: the lexer's `#index_of` and `#index_closers`, the streaming parser's `memo_index_of`,
  * the plain-text runs of both, and in the streaming parser the names and spaces of tags and the
  * search for a closing tag's opener, which counts one for each stack frame.
  *
