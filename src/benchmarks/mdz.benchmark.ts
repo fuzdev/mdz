@@ -78,7 +78,8 @@ const parsers: Array<BenchmarkParser> = [
 	// suite's wall clock reasonable while covering every input up to `large`
 	// and the adversarial hold lines. The residual super-linear term is V8
 	// rope flattening while a hold pins the buffer (no compaction), which only
-	// a chunked buffer abstraction would remove.
+	// a chunked buffer abstraction would remove. It takes a multi-KB single line
+	// fed in small chunks to matter.
 	{
 		name: 'char-by-char',
 		parse: (content) => mdz_parse_stream_chunked(content, 1),

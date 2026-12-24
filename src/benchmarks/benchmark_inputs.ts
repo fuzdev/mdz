@@ -246,10 +246,9 @@ Functions with Array<string>, Promise<void>, and Map<string, number> in prose.
 	{
 		name: 'mismatched tags',
 		// Many unclosed `<aN>` opens each followed by a `</nomatch>` closer that
-		// never matches — the closer walks toward the run boundary past every
-		// leaked frame. Guards `try_close_tag`'s `open_tag_counts` O(1) bail
-		// (and the sync lexer's memoized closing-tag search): without them this
-		// input is quadratic even in a single one-shot feed.
+		// never matches. The nesting cap keeps the stack that such a closer could
+		// walk short, and `try_close_tag` skips the walk when no tag of its name
+		// is open.
 		content: Array.from({ length: 2000 }, (_, i) => `<a${i}>x</nomatch>`).join('')
 	},
 	{
